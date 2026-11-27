@@ -27,6 +27,8 @@ export type DraftRow = {
   email: string | null;
   items: OrderCandidate['items'];
   delivery_charge: number;
+  order_type: 'new' | 'exchange';
+  custom_total: number | null;
   notes: string[];
   excerpt: OrderCandidate['excerpt'];
   duplicate_of: { id: number; status: string; total: string; date: string }[] | null;
@@ -350,9 +352,9 @@ export async function recentChats(days: number): Promise<ChatSummary[]> {
     chatDates(ids),
     ids.length
       ? supabaseAdmin.from(DRAFTS)
-          .select('conversation_id,order_date,status,name,phone,address,items,updated_at')
-          .in('conversation_id', ids)
-          .order('updated_at', { ascending: false })
+        .select('conversation_id,order_date,status,name,phone,address,items,updated_at')
+        .in('conversation_id', ids)
+        .order('updated_at', { ascending: false })
       : Promise.resolve({ data: [] as Partial<DraftRow>[] }),
   ]);
 

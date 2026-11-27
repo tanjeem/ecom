@@ -41,3 +41,7 @@ alter table inbox_order_drafts add column if not exists pathao_status text;
 alter table inbox_order_drafts add column if not exists pathao_delivery_fee numeric;
 alter table inbox_order_drafts add column if not exists pathao_booked_at timestamptz;
 create index if not exists inbox_order_drafts_consignment on inbox_order_drafts (pathao_consignment_id) where pathao_consignment_id is not null;
+
+-- v3: exchange orders (stock deducted without adding product price) & custom COD total override
+alter table inbox_order_drafts add column if not exists order_type text not null default 'new' check (order_type in ('new', 'exchange'));
+alter table inbox_order_drafts add column if not exists custom_total numeric;

@@ -246,3 +246,20 @@ test('igThreadId extracts the Business Suite selected_item_id from a Graph API I
   assert.equal(igThreadId(sample), '340282366841710301244259337148829940182');
   assert.equal(igThreadId('t_1517733181425182'), null);
 });
+
+test('exchange orders ignore product prices and custom_total overrides COD total', async () => {
+  const { draftCodTotal, draftProblems } = await import('../draftEdits');
+  const item = { product: 'Hazel | Zipper Jacket - L', productId: 6303, variationId: 6306, qty: 1, price: 1575 };
+  assert.equal(draftCodTotal({ order_type: 'new', delivery_charge: 80, items: [item] }), 1655);
+  assert.equal(draftCodTotal({ order_type: 'exchange', delivery_charge: 80, items: [item] }), 80);
+  assert.equal(draftCodTotal({ order_type: 'exchange', delivery_charge: 0, items: [item] }), 0);
+  assert.equal(draftCodTotal({ order_type: 'new', delivery_charge: 80, custom_total: 1200, items: [item] }), 1200);
+  assert.equal(draftCodTotal({ order_type: 'exchange', delivery_charge: 80, custom_total: 250, items: [item] }), 250);
+  assert.equal(
+    draftProblems({ name: 'Test', phone: '01712345678', address: 'Mirpur', delivery_charge: 0, order_type: 'exchange', items: [item] }, () => true),
+    null,
+  );
+  assert.ok(
+    draftProblems({ name: 'Test', phone: '01712345678', address: 'Mirpur', delivery_charge: 0, order_type: 'new', items: [item] }, () => true),
+  );
+});

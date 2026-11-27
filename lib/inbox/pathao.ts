@@ -1,7 +1,8 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { createPathaoOrder } from '@/lib/integrations/pathao';
+import { createPathaoOrder, getPathaoConsignmentInfo } from '@/lib/integrations/pathao';
 import { pathaoLabel } from '@/lib/orders/pathaoStatus';
 import type { CommerceOrder } from '@/lib/types/commerce';
+import { draftCodTotal } from './draftEdits';
 import { DRAFTS, type DraftRow } from './scan';
 
 export function inboxOrderNumber(id: string): string {
@@ -10,9 +11,8 @@ export function inboxOrderNumber(id: string): string {
 
 function toCommerceOrder(draft: DraftRow): CommerceOrder {
   const items = Array.isArray(draft.items) ? draft.items : [];
-  const itemsTotal = items.reduce((s, i) => s + Number(i.price || 0) * Number(i.qty || 1), 0);
   const delivery = Number(draft.delivery_charge || 0);
-  const total = itemsTotal + delivery;
+  const total = draftCodTotal(draft);
   const orderNumber = draft.order_number || inboxOrderNumber(draft.id);
 
   return {
@@ -27,14 +27,14 @@ function toCommerceOrder(draft: DraftRow): CommerceOrder {
     payment: 'COD',
     courier: 'Pathao',
     margin: '',
-    total: total,
+    total,
     payable: total,
     deliveryFee: delivery || undefined,
     status: 'packed',
     pathaoStatus: 'Ready',
     pathaoConsignment: '',
-    source: 'Inbox',
-    notes: '',
+    source: draft.order_type === 'exchange' ? 'Inbox Exchange' : 'Inbox',
+    notes: draft.order_type === 'exchange' ? 'Exchange parcel' : '',
   };
 }
 
@@ -97,4 +97,40 @@ export async function bookInboxDraftsToPathao(ids: string[], storeId?: number): 
   }
 
   return { succeeded, failed, drafts: updatedDrafts };
+}
+
+const TERMINAL = new Set(['Delivered', 'Returned', 'Paid Return', 'Pickup Cancelled']);
+
+/** Pull fresh Pathao statuses for active booked inbox orders. */
+export async function refreshInboxPathaoStatuses(): Promise<{ checked: number; updated: number; drafts: DraftRow[] }> {
+  const { data, error } = await supabaseAdmin.from(DRAFTS)
+    .select('*')
+    .eq('status', 'confirmed')
+    .not('pathao_consignment_id', 'is', null)
+    .order('pathao_booked_at', { ascending: false })
+    .limit(100);
+  if (error) throw new Error(error.message);
+
+  const active = ((data ?? []) as DraftRow[]).filter((d) => d.pathao_consignment_id && !TERMINAL.has(d.pathao_status || ''));
+  const updatedDrafts: DraftRow[] = [];
+
+  for (let i = 0; i < active.length; i += 6) {
+    await Promise.all(active.slice(i, i + 6).map(async (d) => {
+      try {
+        const info = await getPathaoConsignmentInfo(d.pathao_consignment_id!);
+        const nextLabel = pathaoLabel(info.statusSlug || info.status) || info.status;
+        if (nextLabel && nextLabel !== d.pathao_status) {
+          const { data: saved } = await supabaseAdmin.from(DRAFTS)
+            .update({ pathao_status: nextLabel, updated_at: new Date().toISOString() })
+            .eq('id', d.id)
+            .select()
+            .maybeSingle();
+          if (saved) updatedDrafts.push(saved as DraftRow);
+        }
+      } catch {
+        // Ignore single consignment lookup failures
+      }
+    }));
+  }
+  return { checked: active.length, updated: updatedDrafts.length, drafts: updatedDrafts };
 }

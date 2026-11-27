@@ -9,6 +9,7 @@ const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.te
 /**
  * GET ?date=YYYY-MM-DD → that day's drafts and the product list for the picker.
  * GET ?summary=1       → pending / confirmed / skipped counts per day (last 30 days).
+ * GET ?confirmed=1     → all confirmed inbox orders across dates (newest first).
  */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
@@ -25,6 +26,16 @@ export async function GET(req: NextRequest) {
         else d.pending++;
       }
       return NextResponse.json({ today: dhakaDay(new Date().toISOString()), days, wooAdmin });
+    }
+
+    if (sp.get('confirmed')) {
+      const { data, error } = await supabaseAdmin.from(DRAFTS)
+        .select('*')
+        .eq('status', 'confirmed')
+        .order('confirmed_at', { ascending: false })
+        .limit(300);
+      if (error) throw new Error(error.message);
+      return NextResponse.json({ orders: data ?? [], today: dhakaDay(new Date().toISOString()) });
     }
 
     const date = sp.get('date');

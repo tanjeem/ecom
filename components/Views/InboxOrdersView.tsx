@@ -13,7 +13,7 @@ type Draft = {
   id: string; conversation_id: string; order_date: string; date_source: 'auto' | 'tag'; details_at: string | null;
   fb_name: string | null; chat_link: string | null; status: 'pending' | 'confirming' | 'confirmed' | 'skipped';
   name: string | null; phone: string | null; address: string | null; city: string | null; email: string | null;
-  items: Line[]; delivery_charge: number; notes: string[]; excerpt: Msg[];
+  items: Line[]; delivery_charge: number; order_type?: 'new' | 'exchange'; custom_total?: number | null; notes: string[]; excerpt: Msg[];
   duplicate_of: { id: number; status: string; total: string; date: string }[] | null;
   woo_order_id: number | null; order_number: string | null; stock_deducted: boolean;
   pathao_consignment_id: string | null; pathao_status: string | null; pathao_delivery_fee: number | null; pathao_booked_at: string | null;
@@ -47,11 +47,12 @@ const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('e
 const shiftDay = (d: string, n: number) => new Date(new Date(`${d}T00:00:00Z`).getTime() + n * 864e5).toISOString().slice(0, 10);
 const money = (n: number) => `৳${Math.round(n).toLocaleString()}`;
 
-function problems(d: { name: string; phone: string; address: string; delivery: number; items: Line[] }, catalog: Product[]): string | null {
+function problems(d: { name: string; phone: string; address: string; delivery: number; orderType: 'new' | 'exchange'; customTotal: string; items: Line[] }, catalog: Product[]): string | null {
   if (!d.name.trim()) return 'Add the customer name';
   if (!/^01[3-9]\d{8}$/.test(d.phone.replace(/\D/g, '').replace(/^880?(?=1)/, '0'))) return 'Phone must be 11 digits starting with 01';
   if (!d.address.trim()) return 'Add the address';
-  if (!d.delivery) return 'Choose the delivery charge';
+  const hasCustom = d.customTotal.trim() !== '' && Number.isFinite(Number(d.customTotal)) && Number(d.customTotal) >= 0;
+  if (d.orderType !== 'exchange' && !hasCustom && !d.delivery) return 'Choose the delivery charge';
   if (!d.items.length) return 'Add a product';
   for (const i of d.items) {
     if (!i.productId) return 'Pick the product from the list';
@@ -59,6 +60,16 @@ function problems(d: { name: string; phone: string; address: string; delivery: n
     if (p?.variations.length && !i.variationId) return `Pick a size for ${p.name}`;
   }
   return null;
+}
+
+function draftCod(d: Pick<Draft, 'items' | 'delivery_charge' | 'order_type' | 'custom_total'>): number {
+  if (d.custom_total !== null && d.custom_total !== undefined && Number.isFinite(Number(d.custom_total))) {
+    return Math.max(0, Number(d.custom_total));
+  }
+  const delivery = Number(d.delivery_charge || 0);
+  if (d.order_type === 'exchange') return delivery;
+  const itemsTotal = (d.items ?? []).reduce((s, i) => s + Number(i.price || 0) * Number(i.qty || 1), 0);
+  return itemsTotal + delivery;
 }
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -221,15 +232,22 @@ function DraftCard({ draft, catalog, wooAdmin, today, storeId, selected, onToggl
   const [email, setEmail] = useState(draft.email ?? '');
   const [items, setItems] = useState<Line[]>(draft.items?.length ? draft.items : [{ product: '', qty: 1, price: 0 }]);
   const [delivery, setDelivery] = useState<number>(Number(draft.delivery_charge) || 0);
+  const [orderType, setOrderType] = useState<'new' | 'exchange'>(draft.order_type === 'exchange' ? 'exchange' : 'new');
+  const [customTotal, setCustomTotal] = useState<string>(
+    draft.custom_total !== null && draft.custom_total !== undefined ? String(draft.custom_total) : '',
+  );
   const [busy, setBusy] = useState<'' | 'save' | 'confirm' | 'confirm_pathao' | 'pathao' | 'skip'>('');
   const [error, setError] = useState('');
   const [dupAsk, setDupAsk] = useState<'' | 'confirm' | 'confirm_pathao'>('');
   const [dirty, setDirty] = useState(false);
   const touch = <T,>(set: (v: T) => void) => (v: T) => { set(v); setDirty(true); setError(''); };
 
-  const edits = () => ({ name, phone, address, city, email, items, delivery_charge: delivery });
-  const blocker = problems({ name, phone, address, delivery, items }, catalog);
-  const itemsTotal = items.reduce((s, i) => s + i.price * i.qty, 0);
+  const customTotalVal = customTotal.trim() === '' ? null : Math.max(0, Math.round(Number(customTotal) || 0));
+  const edits = () => ({ name, phone, address, city, email, items, delivery_charge: delivery, order_type: orderType, custom_total: customTotalVal });
+  const blocker = problems({ name, phone, address, delivery, orderType, customTotal, items }, catalog);
+  const itemsTotal = orderType === 'exchange' ? 0 : items.reduce((s, i) => s + i.price * i.qty, 0);
+  const autoTotal = itemsTotal + delivery;
+  const finalTotal = customTotalVal !== null ? customTotalVal : autoTotal;
   const photos = draft.excerpt.filter((m) => !m.fromPage).flatMap((m) => m.images).slice(-4);
 
   const setLine = (idx: number, patch: Partial<Line>) => touch(setItems)(items.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
@@ -282,7 +300,7 @@ function DraftCard({ draft, catalog, wooAdmin, today, storeId, selected, onToggl
   if (draft.status === 'confirmed' || draft.status === 'skipped' || draft.status === 'confirming') {
     const confirmed = draft.status === 'confirmed';
     const canBook = confirmed && !draft.pathao_consignment_id;
-    const cod = (draft.items ?? []).reduce((s, i) => s + Number(i.price || 0) * Number(i.qty || 1), 0) + Number(draft.delivery_charge || 0);
+    const cod = draftCod(draft);
     const refLabel = draft.order_number || (draft.woo_order_id ? `#${draft.woo_order_id}` : '');
     return (
       <div style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 10, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -295,6 +313,7 @@ function DraftCard({ draft, catalog, wooAdmin, today, storeId, selected, onToggl
             <span>{draft.name || draft.fb_name || 'Customer'}</span>
             <span style={{ fontWeight: 500, color: C.muted }}>· {draft.phone || 'no phone'}</span>
             {refLabel && <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: '#334155' }}>{refLabel}</span>}
+            {draft.order_type === 'exchange' && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>Exchange</span>}
             {draft.stock_deducted && <span style={{ fontSize: '0.7rem', fontWeight: 600, padding: '1px 7px', borderRadius: 99, background: '#ecfdf5', color: '#166534' }}>Stock deducted</span>}
           </div>
           <div style={{ fontSize: '0.78rem', color: C.muted, marginTop: 2 }}>
@@ -404,7 +423,9 @@ function DraftCard({ draft, catalog, wooAdmin, today, storeId, selected, onToggl
                     </select>
                   ) : <span style={{ fontSize: '0.78rem', color: C.muted, alignSelf: 'center' }}>{line.size ? `Size ${line.size}` : ''}</span>}
                   <input type="number" min={1} value={line.qty} onChange={(e) => setLine(idx, { qty: Math.max(1, Number(e.target.value) || 1) })} aria-label="Quantity" style={{ ...input, textAlign: 'center' }} />
-                  <span style={{ fontWeight: 700, fontSize: '0.85rem', color: C.ink, alignSelf: 'center', textAlign: 'right' }}>{line.price ? money(line.price * line.qty) : '—'}</span>
+                  <span style={{ fontWeight: 700, fontSize: '0.85rem', color: orderType === 'exchange' ? C.muted : C.ink, alignSelf: 'center', textAlign: 'right' }}>
+                    {orderType === 'exchange' ? '৳0' : line.price ? money(line.price * line.qty) : '—'}
+                  </span>
                   <button type="button" aria-label="Remove product" onClick={() => touch(setItems)(items.filter((_, i) => i !== idx))} disabled={items.length === 1}
                     style={{ border: 'none', background: 'none', cursor: items.length === 1 ? 'default' : 'pointer', color: items.length === 1 ? '#d1d5db' : C.red, padding: 4 }}>
                     <Trash2 size={15} />
@@ -417,21 +438,50 @@ function DraftCard({ draft, catalog, wooAdmin, today, storeId, selected, onToggl
             </button>
           </div>
 
-          <div>
-            <label style={label}>Delivery</label>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {[{ v: 80, t: 'Inside Dhaka' }, { v: 130, t: 'Outside Dhaka' }].map((o) => (
-                <button key={o.v} type="button" onClick={() => touch(setDelivery)(o.v)}
-                  style={{ ...btn(delivery === o.v ? '#eef4ff' : '#fff', delivery === o.v ? C.blue : C.ink, delivery === o.v ? C.blue : delivery ? C.line : '#f0b5b5'), fontWeight: delivery === o.v ? 700 : 500 }}>
-                  {o.t} · ৳{o.v}
-                </button>
-              ))}
+          <div className="ibx-two">
+            <div>
+              <label style={label}>Order type</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {([['new', 'New order'], ['exchange', 'Exchange (৳0 product)']] as const).map(([k, t]) => (
+                  <button key={k} type="button" onClick={() => touch(setOrderType)(k)}
+                    style={{ ...btn(orderType === k ? (k === 'exchange' ? '#fef3c7' : '#eef4ff') : '#fff', orderType === k ? (k === 'exchange' ? '#92400e' : C.blue) : C.ink, orderType === k ? (k === 'exchange' ? '#f59e0b' : C.blue) : C.line), padding: '6px 10px', fontSize: '0.78rem', fontWeight: orderType === k ? 700 : 500 }}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label style={label}>Delivery</label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {[{ v: 80, t: 'Inside Dhaka' }, { v: 130, t: 'Outside Dhaka' }, ...(orderType === 'exchange' ? [{ v: 0, t: 'Free' }] : [])].map((o) => (
+                  <button key={o.v} type="button" onClick={() => touch(setDelivery)(o.v)}
+                    style={{ ...btn(delivery === o.v ? '#eef4ff' : '#fff', delivery === o.v ? C.blue : C.ink, delivery === o.v ? C.blue : (delivery || orderType === 'exchange' || customTotalVal !== null) ? C.line : '#f0b5b5'), padding: '6px 10px', fontSize: '0.78rem', fontWeight: delivery === o.v ? 700 : 500 }}>
+                    {o.t}{o.v > 0 ? ` · ৳${o.v}` : ' · ৳0'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderTop: `1px solid ${C.line}`, paddingTop: 10 }}>
-            <span style={{ fontSize: '0.8rem', color: C.muted }}>Cash to collect (products {money(itemsTotal)} + delivery {money(delivery)})</span>
-            <strong style={{ fontSize: '1.15rem', color: C.ink }}>{money(itemsTotal + delivery)}</strong>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderTop: `1px solid ${C.line}`, paddingTop: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <span style={{ fontSize: '0.8rem', color: C.muted }}>
+                Cash to collect ({orderType === 'exchange' ? 'exchange · ৳0 product' : `products ${money(itemsTotal)}`} + delivery {money(delivery)})
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3 }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: C.muted }}>Custom total (৳):</span>
+                <input type="number" min={0} value={customTotal} onChange={(e) => touch(setCustomTotal)(e.target.value)}
+                  placeholder={String(autoTotal)} aria-label="Custom total"
+                  style={{ ...input, width: 105, padding: '4px 8px', fontSize: '0.8rem', borderColor: customTotalVal !== null ? '#8b5cf6' : '#d9dee6' }} />
+                {customTotalVal !== null && (
+                  <button type="button" onClick={() => touch(setCustomTotal)('')} title="Reset to automatic total"
+                    style={{ border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2, display: 'inline-flex' }}>
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            </div>
+            <strong style={{ fontSize: '1.18rem', color: customTotalVal !== null ? '#5b21b6' : C.ink }}>{money(finalTotal)}</strong>
           </div>
 
           {dupAsk && (
@@ -648,6 +698,219 @@ function ChatsPanel({ today, onDated, onOpenDay }: {
   );
 }
 
+// ── Confirmed inbox orders across all dates (separate from WooCommerce) ──────
+
+function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
+  stores: PathaoStore[]; storeId: number | null; onStoreChange: (id: number) => void; onJumpDay: (day: string) => void;
+}) {
+  const [orders, setOrders] = useState<Draft[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [booking, setBooking] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'ready' | 'booked' | 'exchange' | 'new'>('all');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr('');
+    try {
+      const r = await api<{ orders: Draft[] }>('/api/inbox-orders?confirmed=1');
+      setOrders(r.orders);
+    } catch (e) { setErr((e as Error).message); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const refreshPathao = async () => {
+    setRefreshing(true); setErr(''); setMsg('');
+    try {
+      const r = await api<{ checked: number; updated: number; drafts: Draft[] }>('/api/inbox-orders/pathao');
+      const byId = new Map(r.drafts.map((d) => [d.id, d]));
+      if (byId.size) setOrders((list) => list?.map((x) => byId.get(x.id) ?? x) ?? null);
+      setMsg(`Checked ${r.checked} active parcel${r.checked === 1 ? '' : 's'} · ${r.updated} updated`);
+    } catch (e) { setErr((e as Error).message); }
+    finally { setRefreshing(false); }
+  };
+
+  const bookOne = async (id: string) => {
+    setBooking(true); setErr(''); setMsg('');
+    try {
+      const r = await api<{ succeeded: { consignmentId: string }[]; drafts: Draft[] }>('/api/inbox-orders/pathao', {
+        method: 'POST', body: JSON.stringify({ ids: [id], storeId: storeId ?? undefined }),
+      });
+      const byId = new Map(r.drafts.map((d) => [d.id, d]));
+      setOrders((list) => list?.map((x) => byId.get(x.id) ?? x) ?? null);
+      setSelected((prev) => prev.filter((x) => x !== id));
+      if (r.succeeded[0]) setMsg(`Sent to Pathao (${r.succeeded[0].consignmentId})`);
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBooking(false); }
+  };
+
+  const bookSelected = async () => {
+    if (!selected.length) return;
+    setBooking(true); setErr(''); setMsg('');
+    try {
+      const r = await api<{ succeeded: { id: string }[]; failed: { id: string; error: string }[]; drafts: Draft[] }>('/api/inbox-orders/pathao', {
+        method: 'POST', body: JSON.stringify({ ids: selected, storeId: storeId ?? undefined }),
+      });
+      const byId = new Map(r.drafts.map((d) => [d.id, d]));
+      setOrders((list) => list?.map((x) => byId.get(x.id) ?? x) ?? null);
+      setSelected([]);
+      setMsg(`Sent ${r.succeeded.length} order${r.succeeded.length === 1 ? '' : 's'} to Pathao`
+        + (r.failed.length ? ` · ${r.failed.length} failed (${r.failed[0].error})` : ''));
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBooking(false); }
+  };
+
+  const q = query.trim().toLowerCase();
+  const list = orders ?? [];
+  const shown = list.filter((d) => {
+    if (filter === 'ready' && d.pathao_consignment_id) return false;
+    if (filter === 'booked' && !d.pathao_consignment_id) return false;
+    if (filter === 'exchange' && d.order_type !== 'exchange') return false;
+    if (filter === 'new' && d.order_type === 'exchange') return false;
+    if (!q) return true;
+    return [
+      d.order_number ?? '', d.name ?? '', d.fb_name ?? '', d.phone ?? '', d.address ?? '',
+      d.pathao_consignment_id ?? '', d.pathao_status ?? '',
+      ...(d.items ?? []).map((i) => i.product),
+    ].some((v) => v.toLowerCase().includes(q));
+  });
+
+  const stats = useMemo(() => {
+    let ready = 0, booked = 0, exchanges = 0, codTotal = 0;
+    for (const d of list) {
+      if (d.pathao_consignment_id) booked++; else ready++;
+      if (d.order_type === 'exchange') exchanges++;
+      codTotal += draftCod(d);
+    }
+    return { total: list.length, ready, booked, exchanges, codTotal };
+  }, [list]);
+  const readyShownIds = shown.filter((d) => !d.pathao_consignment_id).map((d) => d.id);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ flex: 1, minWidth: 220, fontSize: '0.82rem', color: C.muted }}>
+            All confirmed Facebook &amp; Instagram orders (separate from WooCommerce). Stock was deducted on confirmation; send parcels to Pathao below.
+          </div>
+          <button type="button" onClick={refreshPathao} disabled={refreshing || loading} style={btn('#fff', C.blue, C.line)}>
+            {refreshing ? <Loader2 size={14} className="spin" /> : <Truck size={14} />} Refresh Pathao statuses
+          </button>
+          <button type="button" onClick={load} disabled={loading} style={btn('#fff', C.ink, C.line)}>
+            {loading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} Reload
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: '0.8rem' }}>
+          <span style={{ padding: '4px 10px', borderRadius: 8, background: '#f8fafc', border: `1px solid ${C.line}` }}><b>{stats.total}</b> confirmed</span>
+          <span style={{ padding: '4px 10px', borderRadius: 8, background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412' }}><b>{stats.ready}</b> ready for Pathao</span>
+          <span style={{ padding: '4px 10px', borderRadius: 8, background: '#eef4ff', border: '1px solid #bfdbfe', color: '#1d4ed8' }}><b>{stats.booked}</b> in Pathao</span>
+          <span style={{ padding: '4px 10px', borderRadius: 8, background: '#fef3c7', border: '1px solid #fde68a', color: '#92400e' }}><b>{stats.exchanges}</b> exchanges</span>
+          <span style={{ padding: '4px 10px', borderRadius: 8, background: '#ecfdf5', border: '1px solid #bbf7d0', color: '#166534' }}>COD total: <b>{money(stats.codTotal)}</b></span>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', flex: 1, minWidth: 200, maxWidth: 320 }}>
+            <Search size={14} color="#9ca3af" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search order #, name, phone, Pathao ID…"
+              style={{ ...input, paddingLeft: 30, paddingRight: query ? 26 : 10 }} />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
+                style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2 }}>
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {([
+              ['all', `All (${list.length})`],
+              ['ready', `Ready for Pathao (${stats.ready})`],
+              ['booked', `In Pathao (${stats.booked})`],
+              ['exchange', 'Exchange'],
+              ['new', 'New orders'],
+            ] as const).map(([k, t]) => (
+              <button key={k} type="button" onClick={() => setFilter(k)}
+                style={{ ...btn(filter === k ? '#eef4ff' : '#fff', filter === k ? C.blue : C.muted, filter === k ? '#bfdbfe' : C.line), padding: '5px 10px', fontSize: '0.76rem', fontWeight: filter === k ? 700 : 500 }}>
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {(readyShownIds.length > 0 || stores.length > 1) && (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', paddingTop: 6, borderTop: `1px solid ${C.line}` }}>
+            {stores.length > 1 && (
+              <select value={storeId ?? ''} onChange={(e) => onStoreChange(Number(e.target.value))} style={{ ...input, width: 'auto' }}>
+                {stores.map((s) => <option key={s.storeId} value={s.storeId}>{s.storeName}{s.isDefaultStore ? ' (default)' : ''}</option>)}
+              </select>
+            )}
+            {readyShownIds.length > 0 && (
+              <>
+                <button type="button" onClick={() => setSelected(selected.length === readyShownIds.length ? [] : readyShownIds)}
+                  style={btn('#fff', C.ink, C.line)}>
+                  {selected.length === readyShownIds.length ? 'Clear selection' : `Select ready (${readyShownIds.length})`}
+                </button>
+                <button type="button" onClick={bookSelected} disabled={!selected.length || booking}
+                  style={btn(selected.length ? '#e11d48' : '#fda4af')}>
+                  {booking ? <Loader2 size={14} className="spin" /> : <Truck size={14} />}
+                  Send to Pathao{selected.length ? ` (${selected.length})` : ''}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {msg && <div style={{ fontSize: '0.82rem', color: C.green, fontWeight: 600 }}>{msg}</div>}
+        {err && <div style={{ fontSize: '0.82rem', color: C.red, fontWeight: 600 }}>{err}</div>}
+      </div>
+
+      {loading && !orders && <div style={{ padding: 30, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}><Loader2 size={18} className="spin" /> Loading confirmed orders…</div>}
+      {shown.map((d) => {
+        const cod = draftCod(d);
+        const canBook = !d.pathao_consignment_id;
+        return (
+          <div key={d.id} style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 10, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            {canBook && (
+              <input type="checkbox" checked={selected.includes(d.id)}
+                onChange={() => setSelected((prev) => prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id])}
+                aria-label="Select order for Pathao" style={{ width: 16, height: 16, cursor: 'pointer' }} />
+            )}
+            <div style={{ flex: 1, minWidth: 230 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: '0.9rem', color: C.ink }}>{d.name || d.fb_name || 'Customer'}</strong>
+                <span style={{ fontSize: '0.8rem', color: C.muted }}>· {d.phone}</span>
+                {d.order_number && <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: '#334155' }}>{d.order_number}</span>}
+                {d.order_type === 'exchange' && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>Exchange</span>}
+                <button type="button" onClick={() => onJumpDay(d.order_date)}
+                  style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', color: C.blue, fontSize: '0.72rem', fontWeight: 600, fontFamily: 'inherit' }}>
+                  {dayLabel(d.order_date)}
+                </button>
+              </div>
+              <div style={{ fontSize: '0.78rem', color: C.muted, marginTop: 2 }}>
+                <b>{money(cod)}</b> · {(d.items ?? []).map((i) => `${i.product}${i.qty > 1 ? ` ×${i.qty}` : ''}`).filter(Boolean).join(', ')}
+                {d.address ? ` · ${d.address}` : ''}
+              </div>
+            </div>
+            {d.pathao_consignment_id ? (
+              <span style={{ fontSize: '0.76rem', fontWeight: 700, padding: '5px 10px', borderRadius: 8, background: '#eef4ff', color: C.blue, border: '1px solid #bfdbfe', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Truck size={13} /> {d.pathao_status || 'Booked'} · {d.pathao_consignment_id}
+              </span>
+            ) : (
+              <button type="button" onClick={() => bookOne(d.id)} disabled={booking} style={btn('#e11d48')}>
+                <Truck size={13} /> Send to Pathao
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {orders && !shown.length && <div className="panel" style={{ padding: 24, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>No confirmed inbox orders match.</div>}
+    </div>
+  );
+}
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export function InboxOrdersView() {
@@ -658,7 +921,7 @@ export function InboxOrdersView() {
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [wooAdmin, setWooAdmin] = useState('');
   const [tab, setTab] = useState<'pending' | 'confirmed' | 'skipped'>('pending');
-  const [mode, setMode] = useState<'days' | 'chats'>('days');
+  const [mode, setMode] = useState<'days' | 'confirmed' | 'chats'>('days');
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [bookingBulk, setBookingBulk] = useState(false);
@@ -811,7 +1074,7 @@ export function InboxOrdersView() {
       </div>
 
       <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 8, padding: 4, border: `1px solid ${C.line}`, width: 'fit-content', maxWidth: '100%', overflowX: 'auto' }}>
-        {([['days', 'Orders by date'], ['chats', 'All chats']] as const).map(([k, t]) => (
+        {([['days', 'Orders by date'], ['confirmed', 'Confirmed orders'], ['chats', 'All chats']] as const).map(([k, t]) => (
           <button key={k} type="button" onClick={() => setMode(k)}
             style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: '0.83rem', fontFamily: 'inherit', whiteSpace: 'nowrap',
               fontWeight: mode === k ? 700 : 500, background: mode === k ? '#5b21b6' : 'transparent', color: mode === k ? '#fff' : '#6b7280' }}>
@@ -825,6 +1088,13 @@ export function InboxOrdersView() {
           today={today}
           onDated={() => { loadSummary().catch(() => {}); if (date) loadDay(date); }}
           onOpenDay={(d) => { setDate(d); setMode('days'); }}
+        />
+      ) : mode === 'confirmed' ? (
+        <ConfirmedOrdersPanel
+          stores={stores}
+          storeId={storeId}
+          onStoreChange={setStoreId}
+          onJumpDay={(d) => { setDate(d); setMode('days'); }}
         />
       ) : (<>
       <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 8, padding: 4, border: `1px solid ${C.line}`, width: 'fit-content', maxWidth: '100%', overflowX: 'auto' }}>

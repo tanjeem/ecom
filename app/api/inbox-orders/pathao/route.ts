@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { bookInboxDraftsToPathao } from '@/lib/inbox/pathao';
+import { bookInboxDraftsToPathao, refreshInboxPathaoStatuses } from '@/lib/inbox/pathao';
 import { dashboardCache } from '@/lib/cache';
+
+/** GET — refresh live Pathao tracking statuses for active confirmed inbox orders. */
+export async function GET() {
+  try {
+    return NextResponse.json(await refreshInboxPathaoStatuses());
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : 'Could not refresh Pathao statuses' }, { status: 500 });
+  }
+}
 
 /** POST { ids: string[], storeId?: number } — book confirmed inbox orders with Pathao. */
 export async function POST(req: NextRequest) {
