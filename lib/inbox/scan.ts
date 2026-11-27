@@ -1,7 +1,8 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { getWooCatalog, getWooOrdersWithPhones } from '@/lib/integrations/woocommerce';
-import { listConversationsSince, fetchMessagesSince } from '@/lib/integrations/messenger';
-import { findOrders, dhakaDayStart, type CatalogProduct, type OrderCandidate } from './extract';
+import { listConversationsSince, fetchMessagesSince, conversationForUser, labelsForUser, type Conversation } from '@/lib/integrations/messenger';
+import { activeDateLabels } from './labels';
+import { findOrders, dhakaDayStart, parseLabelDate, type CatalogProduct, type ChatLabel, type OrderCandidate } from './extract';
 
 export const DRAFTS = 'inbox_order_drafts';
 
@@ -69,7 +70,8 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
 export type ScanResult = { chatsRead: number; found: number; added: number; updated: number; removed: number; failedChats: number };
 
 /**
- * Read every chat active in the 6 days up to `day` (Dhaka) or later and store the orders
+ * Read every chat active in the 6 days up to `day` (Dhaka) or later, plus chats
+ * labelled for that day, and store the orders
  * that belong to that day as pending drafts. Drafts someone has edited,
  * confirmed or skipped are left alone.
  */
@@ -80,13 +82,32 @@ export async function scanInboxDay(day: string): Promise<ScanResult> {
   // before it (that also gives 4 days of context before the phone message).
   const horizon = new Date(start.getTime() - 6 * DAY);
 
-  const [catalog, conversations] = await Promise.all([loadInboxCatalog(), listConversationsSince(horizon)]);
+  const [catalog, recent, labelled] = await Promise.all([
+    loadInboxCatalog(),
+    listConversationsSince(horizon),
+    activeDateLabels().catch(() => new Map<string, ChatLabel[]>()),
+  ]);
+
+  // Chats labelled for this day are read even when they've been quiet for a while
+  const conversations: Conversation[] = [...recent];
+  const known = new Set(recent.map((c) => c.customerId));
+  for (const [psid, labels] of labelled) {
+    if (known.has(psid) || !labels.some((l) => parseLabelDate(l.name, l.at) === day)) continue;
+    const c = await conversationForUser(psid).catch(() => null);
+    if (c) { conversations.push(c); known.add(psid); }
+  }
 
   let failedChats = 0;
   const perChat = await inBatches(conversations, 8, async (c) => {
     try {
-      const messages = await fetchMessagesSince(c.id, horizon);
-      const orders = findOrders(messages, catalog).filter((o) => o.orderDate === day);
+      // Labels: from the webhook log, plus whatever Facebook lets us read directly
+      const labels = [...(labelled.get(c.customerId) ?? [])];
+      for (const name of (await labelsForUser(c.customerId)) ?? []) {
+        if (parseLabelDate(name, c.updatedAt) && !labels.some((l) => l.name === name)) labels.push({ name, at: c.updatedAt });
+      }
+      const earliest = Math.min(horizon.getTime(), ...labels.map((l) => new Date(l.at).getTime() - 7 * DAY));
+      const messages = await fetchMessagesSince(c.id, new Date(earliest));
+      const orders = findOrders(messages, catalog, labels).filter((o) => o.orderDate === day);
       return { c, orders };
     } catch {
       failedChats++;

@@ -240,7 +240,7 @@ function DraftCard({ draft, catalog, wooAdmin, onChanged }: {
         <strong style={{ fontSize: '0.95rem', color: C.ink }}>{draft.fb_name || 'Facebook customer'}</strong>
         <span style={{ fontSize: '0.75rem', color: C.muted }}>{draft.details_at ? `sent details ${dhakaTime(draft.details_at)}` : ''}</span>
         {draft.date_source === 'tag' && (
-          <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#ede9fe', color: '#5b21b6' }}>Tagged for this date</span>
+          <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#ede9fe', color: '#5b21b6' }}>Labelled for this date</span>
         )}
         <span style={{ flex: 1 }} />
         {draft.chat_link && (
@@ -451,8 +451,8 @@ export function InboxOrdersView() {
           <div style={{ flex: 1, minWidth: 240 }}>
             <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Inbox orders</h2>
             <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: C.muted }}>
-              Orders read from Facebook chats where the customer sent a phone number. Nothing goes to the website until you press <b>Confirm</b>.
-              To put a chat on another date, send <code style={{ background: '#f1f5f9', padding: '0 4px', borderRadius: 4 }}>#27nov</code> in it.
+              Chats labelled with a date in the Business Suite inbox (like <b>Nov 28</b>) show on that date; other chats show on the day the customer sent their phone number.
+              Nothing goes to the website until you press <b>Confirm</b>.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>

@@ -131,3 +131,42 @@ export async function fetchMessagesSince(conversationId: string, since: Date, ca
   }
   return out;
 }
+
+/** The Messenger chat with one customer (PSID), if there is one. */
+export async function conversationForUser(psid: string): Promise<Conversation | null> {
+  const page = await getPage();
+  type Row = { id: string; updated_time: string; link?: string; participants?: { data: { id: string; name: string }[] } };
+  const d = await graph<{ data: Row[] }>(
+    `${G}/${page.id}/conversations?platform=messenger&user_id=${encodeURIComponent(psid)}&fields=id,updated_time,link,participants&access_token=${page.token}`,
+  );
+  const c = d.data[0];
+  if (!c) return null;
+  const customer = c.participants?.data.find((p) => p.id !== page.id);
+  return {
+    id: c.id,
+    updatedAt: c.updated_time,
+    link: c.link ? `https://www.facebook.com${c.link}` : 'https://business.facebook.com/latest/inbox/all',
+    customerName: customer?.name ?? '',
+    customerId: customer?.id ?? psid,
+  };
+}
+
+let directLabelsBlocked = false;
+
+/**
+ * A customer's current Business Suite labels, read straight from Facebook.
+ * Facebook refuses this for some app setups ("object does not exist"); after
+ * the first refusal it returns null without asking again until restart, and
+ * labels then come only from the inbox_labels webhook.
+ */
+export async function labelsForUser(psid: string): Promise<string[] | null> {
+  if (directLabelsBlocked || !psid) return null;
+  const page = await getPage();
+  const res = await fetch(`${G}/${encodeURIComponent(psid)}/custom_labels?fields=page_label_name&limit=100&access_token=${page.token}`, { cache: 'no-store' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    if (data.error?.code === 100) directLabelsBlocked = true;
+    return null;
+  }
+  return (data.data ?? []).map((l: { page_label_name?: string; name?: string }) => l.page_label_name ?? l.name ?? '').filter(Boolean);
+}

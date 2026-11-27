@@ -187,3 +187,47 @@ test('a second number "to add too" keeps the first, and is not a quantity or an 
   assert.equal(o.items[0].qty, 1);
   assert.ok(o.notes.some((x) => /01912345678/.test(x)));
 });
+
+test('label names that are dates', async () => {
+  const { parseLabelDate } = await import('../extract');
+  const at = new Date('2026-11-27T10:00:00Z').toISOString();
+  assert.equal(parseLabelDate('Nov 28', at), '2026-11-28');
+  assert.equal(parseLabelDate('28 Nov', at), '2026-11-28');
+  assert.equal(parseLabelDate('nov28', at), '2026-11-28');
+  assert.equal(parseLabelDate('28MARCH26', at), '2026-03-28');
+  assert.equal(parseLabelDate('28DEC25', at), '2025-12-28');
+  assert.equal(parseLabelDate('Intake', at), null);
+  assert.equal(parseLabelDate('PATHAO ORDER PLACED', at), null);
+  assert.equal(parseLabelDate('ad_id.120249449510570157', at), null);
+});
+
+test('a label moves an order placed on the 25th to the 26th — even a week later', () => {
+  const msgs = [cust('11-25T20:00', 'Rahim Uddin\n01512345678\nMirpur 10, Dhaka\nDamon M size')];
+  const [moved] = findOrders(msgs, catalog, [{ name: 'Nov 26', at: at('11-25T21:00') }]);
+  assert.equal(moved.orderDate, '2026-11-26');
+  assert.equal(moved.dateSource, 'tag');
+  const [late] = findOrders(msgs, catalog, [{ name: 'Nov 28', at: at('11-27T23:00') }]);
+  assert.equal(late.orderDate, '2026-11-28');
+  const [none] = findOrders(msgs, catalog, [{ name: 'Intake', at: at('11-25T21:00') }]);
+  assert.equal(none.orderDate, '2026-11-25');
+});
+
+test('a labelled chat with no phone in the text still shows up for its date', () => {
+  const [o] = findOrders([cust('11-27T20:00', 'Hazel zipper jacket L size', { images: ['x'] })], catalog, [{ name: 'Nov 28', at: at('11-27T21:00') }]);
+  assert.equal(o.orderDate, '2026-11-28');
+  assert.equal(o.phone, '');
+  assert.equal(o.items[0].productId, 6303);
+  assert.ok(o.notes[0].includes('phone'));
+});
+
+test('webhook payload → label events', async () => {
+  const { labelEventsFrom } = await import('../labelEvents');
+  const ev = labelEventsFrom({ object: 'page', entry: [{ id: '1', time: 1764300000, changes: [
+    { field: 'inbox_labels', value: { user: { id: 'PSID1' }, label: { id: 'L1', page_label_name: 'Nov 28' }, action: 'add' } },
+    { field: 'feed', value: {} },
+  ] }] });
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].psid, 'PSID1');
+  assert.equal(ev[0].label_name, 'Nov 28');
+  assert.equal(ev[0].action, 'add');
+});

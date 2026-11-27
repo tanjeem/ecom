@@ -555,7 +555,7 @@ const DAY = 24 * 3600_000;
  * A new order starts when the customer sends a phone number more than a day
  * after the previous order's last one.
  */
-export function findOrders(messages: ChatMessage[], catalog: CatalogProduct[]): OrderCandidate[] {
+export function findOrders(messages: ChatMessage[], catalog: CatalogProduct[], labels: ChatLabel[] = []): OrderCandidate[] {
   const time = (m: ChatMessage) => new Date(m.at).getTime();
   type Group = { details: ChatMessage[]; tag?: string; tagAt?: number };
   const groups: Group[] = [];
@@ -566,18 +566,28 @@ export function findOrders(messages: ChatMessage[], catalog: CatalogProduct[]): 
     else groups.push({ details: [m] });
   }
 
-  // Date tags sent by the page belong to the latest order started before them;
-  // a tag with no order before it starts an order of its own.
-  const tagOnly: Array<{ tag: string; at: number; msg: ChatMessage }> = [];
+  // Date tags: Business Suite labels ("Nov 28") and typed page messages ("#28nov").
+  // A tag belongs to the latest order started before it (or up to a day after,
+  // when the team labels first). Typed tags only reach 3 days back, so tagging a
+  // repeat customer's new order never moves an old one; a label is put on the
+  // chat as a whole, so it always means the latest order.
+  const tags: Array<{ tag: string; at: number; label: boolean }> = [];
   for (const m of messages) {
-    if (!m.fromPage) continue;
-    const tag = parseDateTag(m.text, m.at);
-    if (!tag) continue;
-    // …but only within 3 days of its last phone message, so tagging a repeat
-    // customer's new order never moves their old one.
-    const owner = [...groups].reverse().find((g) => time(g.details[0]) <= time(m) && time(m) - time(g.details.at(-1)!) <= 3 * DAY);
-    if (owner && (!owner.tag || time(m) > owner.tagAt!)) { owner.tag = tag; owner.tagAt = time(m); }
-    else if (!owner && !tagOnly.some((t) => t.tag === tag)) tagOnly.push({ tag, at: time(m), msg: m });
+    const tag = m.fromPage ? parseDateTag(m.text, m.at) : null;
+    if (tag) tags.push({ tag, at: time(m), label: false });
+  }
+  for (const l of labels) {
+    const tag = parseLabelDate(l.name, l.at);
+    if (tag) tags.push({ tag, at: new Date(l.at).getTime(), label: true });
+  }
+  tags.sort((a, b) => a.at - b.at);
+
+  const tagOnly: Array<{ tag: string; at: number }> = [];
+  for (const t of tags) {
+    const owner = [...groups].reverse().find((g) =>
+      time(g.details[0]) <= t.at + DAY && (t.label || t.at - time(g.details.at(-1)!) <= 3 * DAY));
+    if (owner && (!owner.tag || t.at >= owner.tagAt!)) { owner.tag = t.tag; owner.tagAt = t.at; }
+    else if (!owner && !tagOnly.some((x) => x.tag === t.tag)) tagOnly.push({ tag: t.tag, at: t.at });
   }
 
   const out: OrderCandidate[] = [];
@@ -597,10 +607,27 @@ export function findOrders(messages: ChatMessage[], catalog: CatalogProduct[]): 
   });
 
   for (const t of tagOnly) {
-    const window = messages.filter((m) => time(m) >= t.at - 4 * DAY && time(m) <= t.at);
-    const order = buildOrder(window, [t.msg], catalog);
-    order.notes.unshift('Tagged by the page, but the customer never sent a phone number in the chat.');
+    const window = messages.filter((m) => time(m) >= t.at - 7 * DAY && time(m) <= t.at + DAY);
+    const anchor: ChatMessage = { id: 'tag', at: new Date(t.at).toISOString(), fromPage: true, text: '', images: [], links: [] };
+    const order = buildOrder(window.length ? window : [anchor], [anchor], catalog);
+    order.notes.unshift("Tagged for this date, but the customer's phone number isn't in the chat text — add it.");
     out.push({ orderDate: t.tag, dateSource: 'tag', detailsAt: null, ...order });
   }
   return out;
+}
+
+/** A Business Suite label on a chat and when it was put there. */
+export type ChatLabel = { name: string; at: string };
+
+/** The date a label stands for: "Nov 28", "28 Nov", "nov28", "28NOV26", "28MARCH26". Other labels → null. */
+export function parseLabelDate(name: string, at: string): string | null {
+  const t = name.trim();
+  const full = t.match(new RegExp(`^(\\d{1,2})\\s*${MONTH_RE}\\s*'?(\\d{2}|\\d{4})$`, 'i'));
+  if (full) {
+    const year = full[3].length === 2 ? 2000 + Number(full[3]) : Number(full[3]);
+    const month = MONTHS.indexOf(full[2].slice(0, 3).toLowerCase()) + 1;
+    const d = new Date(Date.UTC(year, month - 1, Number(full[1])));
+    return d.getUTCMonth() === month - 1 ? d.toISOString().slice(0, 10) : null;
+  }
+  return /\d/.test(t) && t.length <= 16 ? parseDateText(t.replace(/^#/, ''), at) : null;
 }
