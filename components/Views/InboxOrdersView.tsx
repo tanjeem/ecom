@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircle, RefreshCw, Loader2, ExternalLink, CheckCircle, AlertTriangle, Trash2, Plus, Undo2, Save, Search, CalendarDays, X } from 'lucide-react';
+import { MessageCircle, RefreshCw, Loader2, ExternalLink, CheckCircle, AlertTriangle, Trash2, Plus, Undo2, Save, Search, CalendarDays, X, Truck } from 'lucide-react';
 
 // ── Types (mirror lib/inbox) ─────────────────────────────────────────────────
 
@@ -15,8 +15,11 @@ type Draft = {
   name: string | null; phone: string | null; address: string | null; city: string | null; email: string | null;
   items: Line[]; delivery_charge: number; notes: string[]; excerpt: Msg[];
   duplicate_of: { id: number; status: string; total: string; date: string }[] | null;
-  woo_order_id: number | null; confirmed_by: string | null; confirmed_at: string | null; updated_at: string;
+  woo_order_id: number | null; order_number: string | null; stock_deducted: boolean;
+  pathao_consignment_id: string | null; pathao_status: string | null; pathao_delivery_fee: number | null; pathao_booked_at: string | null;
+  confirmed_by: string | null; confirmed_at: string | null; updated_at: string;
 };
+type PathaoStore = { storeId: number; storeName: string; isDefaultStore: boolean };
 type DaySummary = Record<string, { pending: number; confirmed: number; skipped: number }>;
 type ChatSummary = {
   id: string; platform: 'messenger' | 'instagram'; fbName: string; link: string; updatedAt: string; lastMessage: string; lastFromPage: boolean;
@@ -206,8 +209,9 @@ function ChatExcerpt({ messages, detailsAt }: { messages: Msg[]; detailsAt: stri
 
 // ── One draft ────────────────────────────────────────────────────────────────
 
-function DraftCard({ draft, catalog, wooAdmin, today, onChanged, onMoved }: {
-  draft: Draft; catalog: Product[]; wooAdmin: string; today: string;
+function DraftCard({ draft, catalog, wooAdmin, today, storeId, selected, onToggleSelect, onChanged, onMoved }: {
+  draft: Draft; catalog: Product[]; wooAdmin: string; today: string; storeId: number | null;
+  selected: boolean; onToggleSelect: (id: string) => void;
   onChanged: (d: Draft) => void; onMoved: (conversationId: string, d: Draft | null, day: string | null) => void;
 }) {
   const [name, setName] = useState(draft.name ?? '');
@@ -217,9 +221,9 @@ function DraftCard({ draft, catalog, wooAdmin, today, onChanged, onMoved }: {
   const [email, setEmail] = useState(draft.email ?? '');
   const [items, setItems] = useState<Line[]>(draft.items?.length ? draft.items : [{ product: '', qty: 1, price: 0 }]);
   const [delivery, setDelivery] = useState<number>(Number(draft.delivery_charge) || 0);
-  const [busy, setBusy] = useState<'' | 'save' | 'confirm' | 'skip'>('');
+  const [busy, setBusy] = useState<'' | 'save' | 'confirm' | 'confirm_pathao' | 'pathao' | 'skip'>('');
   const [error, setError] = useState('');
-  const [dupAsk, setDupAsk] = useState(false);
+  const [dupAsk, setDupAsk] = useState<'' | 'confirm' | 'confirm_pathao'>('');
   const [dirty, setDirty] = useState(false);
   const touch = <T,>(set: (v: T) => void) => (v: T) => { set(v); setDirty(true); setError(''); };
 
@@ -239,40 +243,79 @@ function DraftCard({ draft, catalog, wooAdmin, today, onChanged, onMoved }: {
     if (v) setLine(idx, { product: `${p.name} - ${v.size}`, variationId: v.id, size: v.size, price: v.price || p.price });
   };
 
-  const run = async (kind: 'save' | 'confirm' | 'skip' | 'unskip', allowDuplicate = false) => {
+  const run = async (kind: 'save' | 'confirm' | 'confirm_pathao' | 'skip' | 'unskip', allowDuplicate = false) => {
     setBusy(kind === 'unskip' ? 'skip' : kind); setError('');
     try {
-      const res = kind === 'confirm'
-        ? await api<{ draft: Draft }>(`/api/inbox-orders/${draft.id}/confirm`, { method: 'POST', body: JSON.stringify({ ...edits(), allowDuplicate }) })
+      const res = kind === 'confirm' || kind === 'confirm_pathao'
+        ? await api<{ draft: Draft; pathaoError?: string | null }>(`/api/inbox-orders/${draft.id}/confirm`, {
+            method: 'POST',
+            body: JSON.stringify({ ...edits(), allowDuplicate, sendToPathao: kind === 'confirm_pathao', storeId: storeId ?? undefined }),
+          })
         : await api<{ draft: Draft }>(`/api/inbox-orders/${draft.id}`, {
             method: 'PATCH',
             body: JSON.stringify(kind === 'save' ? edits() : kind === 'skip' ? { ...(dirty ? edits() : {}), status: 'skipped' } : { status: 'pending' }),
           });
-      setDirty(false); setDupAsk(false);
+      setDirty(false); setDupAsk('');
       onChanged(res.draft);
+      if ('pathaoError' in res && res.pathaoError) setError(`Confirmed & stock deducted, but Pathao failed: ${res.pathaoError}`);
     } catch (e) {
       const err = e as Error & { data?: { error?: string } };
-      if (err.data?.error === 'duplicate') setDupAsk(true);
+      if (err.data?.error === 'duplicate' && (kind === 'confirm' || kind === 'confirm_pathao')) setDupAsk(kind);
       else setError(err.message);
     } finally { setBusy(''); }
   };
 
-  // ── Placed / skipped: compact
+  const bookPathao = async () => {
+    setBusy('pathao'); setError('');
+    try {
+      const res = await api<{ drafts: Draft[] }>('/api/inbox-orders/pathao', {
+        method: 'POST',
+        body: JSON.stringify({ ids: [draft.id], storeId: storeId ?? undefined }),
+      });
+      if (res.drafts[0]) onChanged(res.drafts[0]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally { setBusy(''); }
+  };
+
+  // ── Confirmed / skipped: compact
   if (draft.status === 'confirmed' || draft.status === 'skipped' || draft.status === 'confirming') {
-    const placed = draft.status === 'confirmed';
+    const confirmed = draft.status === 'confirmed';
+    const canBook = confirmed && !draft.pathao_consignment_id;
+    const cod = (draft.items ?? []).reduce((s, i) => s + Number(i.price || 0) * Number(i.qty || 1), 0) + Number(draft.delivery_charge || 0);
+    const refLabel = draft.order_number || (draft.woo_order_id ? `#${draft.woo_order_id}` : '');
     return (
       <div style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 10, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        {placed ? <CheckCircle size={18} color={C.green} /> : draft.status === 'confirming' ? <Loader2 size={18} color={C.amber} /> : <Undo2 size={18} color={C.muted} />}
-        <div style={{ flex: 1, minWidth: 200 }}>
-          <div style={{ fontWeight: 700, fontSize: '0.88rem', color: C.ink }}>{draft.name || draft.fb_name || 'Customer'} <span style={{ fontWeight: 500, color: C.muted }}>· {draft.phone || 'no phone'}</span></div>
-          <div style={{ fontSize: '0.78rem', color: C.muted }}>
-            {placed
-              ? <>Placed as order <b>#{draft.woo_order_id}</b>{draft.confirmed_by ? ` by ${draft.confirmed_by}` : ''}{draft.confirmed_at ? `, ${dhakaTime(draft.confirmed_at)}` : ''}</>
-              : draft.status === 'confirming' ? 'Being placed on the website — reload in a moment.' : 'Skipped — not an order.'}
-            {' · '}{draft.items.map((i) => i.product).filter(Boolean).join(', ')}
+        {canBook && (
+          <input type="checkbox" checked={selected} onChange={() => onToggleSelect(draft.id)} aria-label="Select for Pathao" style={{ width: 16, height: 16, cursor: 'pointer' }} />
+        )}
+        {confirmed ? <CheckCircle size={18} color={C.green} /> : draft.status === 'confirming' ? <Loader2 size={18} color={C.amber} /> : <Undo2 size={18} color={C.muted} />}
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <div style={{ fontWeight: 700, fontSize: '0.88rem', color: C.ink, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span>{draft.name || draft.fb_name || 'Customer'}</span>
+            <span style={{ fontWeight: 500, color: C.muted }}>· {draft.phone || 'no phone'}</span>
+            {refLabel && <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: '#334155' }}>{refLabel}</span>}
+            {draft.stock_deducted && <span style={{ fontSize: '0.7rem', fontWeight: 600, padding: '1px 7px', borderRadius: 99, background: '#ecfdf5', color: '#166534' }}>Stock deducted</span>}
+          </div>
+          <div style={{ fontSize: '0.78rem', color: C.muted, marginTop: 2 }}>
+            {confirmed
+              ? <>Confirmed{draft.confirmed_by ? ` by ${draft.confirmed_by}` : ''}{draft.confirmed_at ? `, ${dhakaTime(draft.confirmed_at)}` : ''} · <b>{money(cod)}</b></>
+              : draft.status === 'confirming' ? 'Confirming order — reload in a moment.' : 'Skipped — not an order.'}
+            {' · '}{draft.items.map((i) => `${i.product}${i.qty > 1 ? ` ×${i.qty}` : ''}`).filter(Boolean).join(', ')}
+            {confirmed && draft.address ? ` · ${draft.address}` : ''}
           </div>
         </div>
-        {placed && wooAdmin && draft.woo_order_id && (
+        {confirmed && draft.pathao_consignment_id && (
+          <span style={{ fontSize: '0.76rem', fontWeight: 700, padding: '5px 10px', borderRadius: 8, background: '#eef4ff', color: C.blue, border: '1px solid #bfdbfe', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <Truck size={13} /> {draft.pathao_status || 'Booked'} · {draft.pathao_consignment_id}
+          </span>
+        )}
+        {canBook && (
+          <button type="button" onClick={bookPathao} disabled={!!busy} style={btn('#e11d48')}>
+            {busy === 'pathao' ? <Loader2 size={13} className="spin" /> : <Truck size={13} />} Send to Pathao
+          </button>
+        )}
+        {confirmed && wooAdmin && draft.woo_order_id && (
           <a href={`${wooAdmin}/wp-admin/post.php?post=${draft.woo_order_id}&action=edit`} target="_blank" rel="noreferrer" style={{ ...btn('#fff', C.blue, C.line), textDecoration: 'none' }}>
             Open on website <ExternalLink size={13} />
           </a>
@@ -393,18 +436,23 @@ function DraftCard({ draft, catalog, wooAdmin, today, onChanged, onMoved }: {
 
           {dupAsk && (
             <div style={{ background: '#fdecec', border: '1px solid #f5c2c2', borderRadius: 8, padding: 10, fontSize: '0.82rem', color: '#8f1f1f', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <AlertTriangle size={15} /> This phone already has a website order. Place this one too?
-              <button type="button" onClick={() => run('confirm', true)} disabled={!!busy} style={btn(C.red)}>Yes, place anyway</button>
-              <button type="button" onClick={() => setDupAsk(false)} style={btn('#fff', C.ink, C.line)}>No</button>
+              <AlertTriangle size={15} /> This phone already has a website order. Confirm this inbox order too?
+              <button type="button" onClick={() => run(dupAsk, true)} disabled={!!busy} style={btn(C.red)}>Yes, confirm anyway</button>
+              <button type="button" onClick={() => setDupAsk('')} style={btn('#fff', C.ink, C.line)}>No</button>
             </div>
           )}
           {error && <div style={{ color: C.red, fontSize: '0.82rem', fontWeight: 600 }}>{error}</div>}
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" onClick={() => run('confirm')} disabled={!!blocker || !!busy}
-              title={blocker ?? 'Place this order on the website'}
+              title={blocker ?? 'Confirm order & deduct WooCommerce stock (does not create a WooCommerce order)'}
               style={{ ...btn(blocker ? '#9ccfb2' : C.green), cursor: blocker ? 'not-allowed' : 'pointer' }}>
-              {busy === 'confirm' ? <Loader2 size={14} className="spin" /> : <CheckCircle size={14} />} Confirm & place order
+              {busy === 'confirm' ? <Loader2 size={14} className="spin" /> : <CheckCircle size={14} />} Confirm order
+            </button>
+            <button type="button" onClick={() => run('confirm_pathao')} disabled={!!blocker || !!busy}
+              title={blocker ?? 'Confirm, deduct WooCommerce stock, and book Pathao immediately'}
+              style={{ ...btn(blocker ? '#f4a3b5' : '#e11d48'), cursor: blocker ? 'not-allowed' : 'pointer' }}>
+              {busy === 'confirm_pathao' ? <Loader2 size={14} className="spin" /> : <Truck size={14} />} Confirm &amp; send to Pathao
             </button>
             <button type="button" onClick={() => run('skip')} disabled={!!busy} style={btn('#fff', C.ink, C.line)}>
               {busy === 'skip' ? <Loader2 size={14} className="spin" /> : null} Skip — not an order
@@ -569,7 +617,7 @@ function ChatsPanel({ today, onDated, onOpenDay }: {
               <div style={{ fontSize: '0.72rem', marginTop: 3, color: c.chosenDate ? '#5b21b6' : C.muted, fontWeight: 600, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <span>
                   Order on {dayLabel(c.orderDate)}{c.chosenDate ? '' : ' (day the phone number came)'}
-                  {c.draftStatus === 'confirmed' ? ' · placed' : c.draftStatus === 'skipped' ? ' · skipped' : ''}
+                  {c.draftStatus === 'confirmed' ? ' · confirmed' : c.draftStatus === 'skipped' ? ' · skipped' : ''}
                 </span>
                 <button type="button" onClick={() => onOpenDay(c.orderDate!)}
                   style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', color: C.blue, fontSize: '0.72rem', fontWeight: 700, fontFamily: 'inherit' }}>
@@ -613,8 +661,22 @@ export function InboxOrdersView() {
   const [mode, setMode] = useState<'days' | 'chats'>('days');
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [bookingBulk, setBookingBulk] = useState(false);
+  const [stores, setStores] = useState<PathaoStore[]>([]);
+  const [storeId, setStoreId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    api<{ stores: PathaoStore[] }>('/api/pathao/stores')
+      .then((r) => {
+        setStores(r.stores ?? []);
+        const def = r.stores?.find((s) => s.isDefaultStore) ?? r.stores?.[0];
+        if (def) setStoreId(def.storeId);
+      })
+      .catch(() => {});
+  }, []);
 
   const loadSummary = useCallback(async () => {
     const s = await api<{ today: string; days: DaySummary; wooAdmin?: string }>('/api/inbox-orders?summary=1');
@@ -634,7 +696,27 @@ export function InboxOrdersView() {
   useEffect(() => {
     loadSummary().then((t) => setDate((d) => d || t)).catch((e) => setError((e as Error).message));
   }, [loadSummary]);
-  useEffect(() => { if (date) { setMessage(''); loadDay(date); } }, [date, loadDay]);
+  useEffect(() => { if (date) { setMessage(''); setSelectedIds([]); loadDay(date); } }, [date, loadDay]);
+
+  const bulkSendPathao = async () => {
+    if (!selectedIds.length) return;
+    setBookingBulk(true); setError(''); setMessage('');
+    try {
+      const r = await api<{ succeeded: { id: string }[]; failed: { id: string; error: string }[]; drafts: Draft[] }>(
+        '/api/inbox-orders/pathao',
+        { method: 'POST', body: JSON.stringify({ ids: selectedIds, storeId: storeId ?? undefined }) },
+      );
+      const updated = new Map(r.drafts.map((d) => [d.id, d]));
+      setDrafts((list) => list?.map((x) => updated.get(x.id) ?? x) ?? null);
+      setSelectedIds([]);
+      setMessage(`Sent ${r.succeeded.length} order${r.succeeded.length === 1 ? '' : 's'} to Pathao`
+        + (r.failed.length ? ` · ${r.failed.length} failed (${r.failed[0].error})` : ''));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBookingBulk(false);
+    }
+  };
 
   const scan = async () => {
     setScanning(true); setError(''); setMessage('');
@@ -696,8 +778,7 @@ export function InboxOrdersView() {
           <div style={{ flex: 1, minWidth: 240 }}>
             <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Inbox orders</h2>
             <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: C.muted }}>
-              A chat shows on the date you give it (in <b>All chats</b>, or with the date on its card); otherwise on the day the customer sent their phone number.
-              Nothing goes to the website until you press <b>Confirm</b>.
+              Separate from WooCommerce so website orders &amp; ad ROAS stay clean. Confirming deducts WooCommerce stock and lets you send orders straight to Pathao.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -718,7 +799,7 @@ export function InboxOrdersView() {
                   border: `1px solid ${active ? C.blue : C.line}`, background: active ? '#eef4ff' : '#fff' }}>
                 <div style={{ fontSize: '0.76rem', fontWeight: 700, color: active ? C.blue : C.ink }}>{d === today ? 'Today' : dayLabel(d)}</div>
                 <div style={{ fontSize: '0.68rem', color: C.muted, whiteSpace: 'nowrap' }}>
-                  {s ? <>{s.pending > 0 && <span style={{ color: C.amber, fontWeight: 700 }}>{s.pending} waiting</span>}{s.pending > 0 && s.confirmed > 0 ? ' · ' : ''}{s.confirmed > 0 && <span style={{ color: C.green }}>{s.confirmed} placed</span>}{!s.pending && !s.confirmed ? `${s.skipped} skipped` : ''}</> : 'not read'}
+                  {s ? <>{s.pending > 0 && <span style={{ color: C.amber, fontWeight: 700 }}>{s.pending} waiting</span>}{s.pending > 0 && s.confirmed > 0 ? ' · ' : ''}{s.confirmed > 0 && <span style={{ color: C.green }}>{s.confirmed} confirmed</span>}{!s.pending && !s.confirmed ? `${s.skipped} skipped` : ''}</> : 'not read'}
                 </div>
               </button>
             );
@@ -747,7 +828,7 @@ export function InboxOrdersView() {
         />
       ) : (<>
       <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 8, padding: 4, border: `1px solid ${C.line}`, width: 'fit-content', maxWidth: '100%', overflowX: 'auto' }}>
-        {([['pending', 'Waiting'], ['confirmed', 'Placed'], ['skipped', 'Skipped']] as const).map(([k, t]) => (
+        {([['pending', 'Waiting'], ['confirmed', 'Confirmed'], ['skipped', 'Skipped']] as const).map(([k, t]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
             style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: '0.83rem', fontFamily: 'inherit', whiteSpace: 'nowrap',
               fontWeight: tab === k ? 700 : 500, background: tab === k ? C.blue : 'transparent', color: tab === k ? '#fff' : '#6b7280' }}>
@@ -756,15 +837,47 @@ export function InboxOrdersView() {
         ))}
       </div>
 
+      {tab === 'confirmed' && shown.length > 0 && (() => {
+        const readyIds = shown.filter((d) => !d.pathao_consignment_id).map((d) => d.id);
+        return (readyIds.length > 0 || stores.length > 1) ? (
+          <div className="panel" style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {stores.length > 1 && (
+              <select value={storeId ?? ''} onChange={(e) => setStoreId(Number(e.target.value))} style={{ ...input, width: 'auto' }}>
+                {stores.map((s) => <option key={s.storeId} value={s.storeId}>{s.storeName}{s.isDefaultStore ? ' (default)' : ''}</option>)}
+              </select>
+            )}
+            {readyIds.length > 0 && (
+              <>
+                <button type="button" onClick={() => setSelectedIds(selectedIds.length === readyIds.length ? [] : readyIds)}
+                  style={btn('#fff', C.ink, C.line)}>
+                  {selectedIds.length === readyIds.length ? 'Clear selection' : `Select ready (${readyIds.length})`}
+                </button>
+                <button type="button" onClick={bulkSendPathao} disabled={!selectedIds.length || bookingBulk}
+                  style={btn(selectedIds.length ? '#e11d48' : '#fda4af')}>
+                  {bookingBulk ? <Loader2 size={14} className="spin" /> : <Truck size={14} />}
+                  Send to Pathao{selectedIds.length ? ` (${selectedIds.length})` : ''}
+                </button>
+              </>
+            )}
+          </div>
+        ) : null;
+      })()}
+
       {loading && !drafts ? (
         <div style={{ padding: 30, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}><Loader2 size={18} className="spin" /> Loading…</div>
       ) : shown.length ? (
-        shown.map((d) => <DraftCard key={`${d.id}:${d.updated_at}`} draft={d} catalog={catalog} wooAdmin={wooAdmin} today={today} onChanged={onChanged} onMoved={onMoved} />)
+        shown.map((d) => (
+          <DraftCard key={`${d.id}:${d.updated_at}`} draft={d} catalog={catalog} wooAdmin={wooAdmin} today={today}
+            storeId={storeId}
+            selected={selectedIds.includes(d.id)}
+            onToggleSelect={(id) => setSelectedIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])}
+            onChanged={onChanged} onMoved={onMoved} />
+        ))
       ) : (
         <div className="panel" style={{ padding: 28, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>
           {drafts && drafts.length === 0
             ? <>No inbox orders saved for {date ? dayLabel(date) : 'this day'} yet. Press <b>Read inbox</b> to read the chats.</>
-            : tab === 'pending' ? 'Nothing waiting — every order for this day is placed or skipped.' : `No ${tab === 'confirmed' ? 'placed' : 'skipped'} orders for this day.`}
+            : tab === 'pending' ? 'Nothing waiting — every order for this day is confirmed or skipped.' : `No ${tab} orders for this day.`}
         </div>
       )}
       </>)}

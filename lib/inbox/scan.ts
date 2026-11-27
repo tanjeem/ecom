@@ -31,6 +31,12 @@ export type DraftRow = {
   excerpt: OrderCandidate['excerpt'];
   duplicate_of: { id: number; status: string; total: string; date: string }[] | null;
   woo_order_id: number | null;
+  order_number: string | null;
+  stock_deducted: boolean;
+  pathao_consignment_id: string | null;
+  pathao_status: string | null;
+  pathao_delivery_fee: number | null;
+  pathao_booked_at: string | null;
   confirmed_by: string | null;
   confirmed_at: string | null;
   created_at: string;
@@ -46,6 +52,10 @@ type ChatDateRow = {
 
 const DAY = 24 * 3600_000;
 let catalogCache: { at: number; data: CatalogProduct[] } | null = null;
+
+export function clearInboxCatalogCache() {
+  catalogCache = null;
+}
 
 /** Website products in the shape the chat reader needs (cached 10 minutes). */
 export async function loadInboxCatalog(): Promise<CatalogProduct[]> {

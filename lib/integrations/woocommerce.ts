@@ -659,6 +659,38 @@ export async function getWooStock(productId: number, variationId: number | null)
   return row.stock_quantity ?? 0;
 }
 
+/**
+ * Deduct `qty` from WooCommerce stock for each line item (clamped at 0).
+ * Used when confirming an inbox order without creating a WooCommerce order.
+ * Rolls back earlier lines if a later WooCommerce update fails.
+ */
+export async function deductWooStock(
+  items: Array<{ productId?: number; variationId?: number; qty: number }>,
+): Promise<Array<{ productId: number; variationId: number | null; from: number; to: number }>> {
+  const totals = new Map<string, { productId: number; variationId: number | null; qty: number }>();
+  for (const item of items) {
+    if (!item.productId || item.qty <= 0) continue;
+    const vid = item.variationId ? Number(item.variationId) : null;
+    const key = `${item.productId}:${vid ?? 'simple'}`;
+    const prev = totals.get(key);
+    totals.set(key, { productId: Number(item.productId), variationId: vid, qty: (prev?.qty ?? 0) + item.qty });
+  }
+
+  const applied: Array<{ productId: number; variationId: number | null; from: number; to: number }> = [];
+  try {
+    for (const entry of totals.values()) {
+      const current = await getWooStock(entry.productId, entry.variationId);
+      const next = Math.max(0, current - entry.qty);
+      await setWooStock(entry.productId, entry.variationId, next);
+      applied.push({ productId: entry.productId, variationId: entry.variationId, from: current, to: next });
+    }
+    return applied;
+  } catch (err) {
+    await Promise.allSettled(applied.map((a) => setWooStock(a.productId, a.variationId, a.from)));
+    throw err;
+  }
+}
+
 export type WooSyncOrder = {
   id: number;
   number: string;

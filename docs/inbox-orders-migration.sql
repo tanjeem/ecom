@@ -1,5 +1,6 @@
--- Draft orders read from the Facebook inbox. Nothing here reaches WooCommerce
--- until someone presses Confirm in the Inbox Orders tab.
+-- Draft orders read from the Facebook inbox. Confirmed inbox orders stay
+-- separate from WooCommerce orders (so website metrics & ROAS stay clean),
+-- deduct WooCommerce product stock on confirmation, and book straight to Pathao.
 create table if not exists inbox_order_drafts (
   id uuid primary key default gen_random_uuid(),
   conversation_id text not null,
@@ -31,3 +32,12 @@ create index if not exists inbox_order_drafts_date on inbox_order_drafts (order_
 
 -- Customer details: only the server (service-role key) may read or write.
 alter table inbox_order_drafts enable row level security;
+
+-- v2: separate inbox orders (stock deduction + direct Pathao booking without creating a WooCommerce order)
+alter table inbox_order_drafts add column if not exists order_number text;
+alter table inbox_order_drafts add column if not exists stock_deducted boolean not null default false;
+alter table inbox_order_drafts add column if not exists pathao_consignment_id text;
+alter table inbox_order_drafts add column if not exists pathao_status text;
+alter table inbox_order_drafts add column if not exists pathao_delivery_fee numeric;
+alter table inbox_order_drafts add column if not exists pathao_booked_at timestamptz;
+create index if not exists inbox_order_drafts_consignment on inbox_order_drafts (pathao_consignment_id) where pathao_consignment_id is not null;

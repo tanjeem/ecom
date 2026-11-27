@@ -2,6 +2,8 @@ import { NextRequest, NextResponse, after } from 'next/server';
 import { canMoveTo, pathaoLabel, pathaoStage, wooStatusForStage } from '@/lib/orders/pathaoStatus';
 import { dashboardCache } from '@/lib/cache';
 import { AccountingEngine } from '@/lib/services/AccountingEngine';
+import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import { DRAFTS } from '@/lib/inbox/scan';
 
 // The secret Pathao requires us to return in the response header
 // Found in: Pathao dashboard → Webhook Integration → Secret
@@ -53,8 +55,8 @@ async function getOrderPathaoMeta(orderId: number): Promise<{ consignmentId: str
  */
 async function findWooOrderId(consignmentId: string, merchantOrderId?: string): Promise<number | null> {
   // Pathao sets merchant_order_id to the WooCommerce order number/id when we create orders
-  // Try that first as it's a direct lookup
-  if (merchantOrderId) {
+  // (Inbox orders use "IBX-..." so they never collide with numeric WooCommerce IDs.)
+  if (merchantOrderId && !/^IBX-/i.test(merchantOrderId)) {
     const numId = Number.parseInt(merchantOrderId.replace(/\D/g, ''), 10);
     if (!Number.isNaN(numId)) {
       const { consignmentId: existing, bookedByUs } = await getOrderPathaoMeta(numId);
@@ -219,7 +221,19 @@ export async function POST(request: NextRequest) {
           dashboardCache.clear();
         }
       } else {
-        console.warn(`[Pathao Webhook] Could not find WooCommerce order for consignment ${consignmentId} / merchant_order_id ${merchantOrderId}`);
+        // Check if this consignment belongs to a separate Inbox Order
+        const label = pathaoLabel(orderStatus);
+        const { data: inboxHit } = await supabaseAdmin.from(DRAFTS)
+          .update({ pathao_status: label, updated_at: new Date().toISOString() })
+          .eq('pathao_consignment_id', consignmentId)
+          .select('id')
+          .maybeSingle();
+        if (inboxHit) {
+          console.log(`[Pathao Webhook] Inbox order ${inboxHit.id} updated to "${label}"`);
+          dashboardCache.clear();
+        } else {
+          console.warn(`[Pathao Webhook] Could not find WooCommerce or Inbox order for consignment ${consignmentId} / merchant_order_id ${merchantOrderId}`);
+        }
       }
     } catch (err) {
       console.error('[Pathao Webhook] Error updating WooCommerce:', err);
