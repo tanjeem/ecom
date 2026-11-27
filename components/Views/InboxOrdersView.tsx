@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircle, RefreshCw, Loader2, ExternalLink, CheckCircle, AlertTriangle, Trash2, Plus, Undo2, Save, Search } from 'lucide-react';
+import { MessageCircle, RefreshCw, Loader2, ExternalLink, CheckCircle, AlertTriangle, Trash2, Plus, Undo2, Save, Search, CalendarDays, X } from 'lucide-react';
 
 // ── Types (mirror lib/inbox) ─────────────────────────────────────────────────
 
@@ -18,6 +18,11 @@ type Draft = {
   woo_order_id: number | null; confirmed_by: string | null; confirmed_at: string | null; updated_at: string;
 };
 type DaySummary = Record<string, { pending: number; confirmed: number; skipped: number }>;
+type ChatSummary = {
+  id: string; fbName: string; link: string; updatedAt: string; lastMessage: string; lastFromPage: boolean;
+  chosenDate: string | null; orderDate: string | null; name: string; phone: string; address: string; products: string[];
+  draftStatus: Draft['status'] | null;
+};
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -54,6 +59,51 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { data, status: res.status });
   return data as T;
+}
+
+// ── Putting a chat on a date (the app's version of a Business Suite date label) ─
+
+async function setChatDate(conversationId: string, date: string | null) {
+  return api<{ draft: Draft | null; day: string | null }>('/api/inbox-orders/chats', {
+    method: 'POST', body: JSON.stringify({ conversationId, date }),
+  });
+}
+
+function DateSetter({ conversationId, current, today, onSet, compact = false }: {
+  conversationId: string; current: string | null; today: string; compact?: boolean;
+  onSet: (r: { draft: Draft | null; day: string | null }, chosen: string | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = async (date: string | null) => {
+    setBusy(true); setError('');
+    try { onSet(await setChatDate(conversationId, date), date); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const chip = (d: string, t: string) => (
+    <button type="button" disabled={busy} onClick={() => set(d)}
+      style={{ ...btn(current === d ? '#ede9fe' : '#fff', current === d ? '#5b21b6' : C.ink, current === d ? '#c4b5fd' : C.line), padding: '4px 9px', fontSize: '0.76rem', fontWeight: current === d ? 700 : 500 }}>
+      {t}
+    </button>
+  );
+  return (
+    <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+      {busy ? <Loader2 size={14} className="spin" color={C.muted} /> : <CalendarDays size={14} color="#5b21b6" />}
+      {!compact && today && chip(today, 'Today')}
+      {!compact && today && chip(shiftDay(today, 1), 'Tomorrow')}
+      <input type="date" value={current ?? ''} disabled={busy} aria-label="Order date"
+        onChange={(e) => e.target.value && set(e.target.value)}
+        style={{ ...input, width: 'auto', padding: '3px 6px', fontSize: '0.78rem', borderColor: current ? '#c4b5fd' : '#d9dee6' }} />
+      {current && (
+        <button type="button" disabled={busy} onClick={() => set(null)} title="Take the date off" aria-label="Take the date off"
+          style={{ border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2, display: 'inline-flex' }}>
+          <X size={14} />
+        </button>
+      )}
+      {error && <span style={{ fontSize: '0.75rem', color: C.red, width: '100%' }}>{error}</span>}
+    </div>
+  );
 }
 
 // ── Product picker ───────────────────────────────────────────────────────────
@@ -152,8 +202,9 @@ function ChatExcerpt({ messages, detailsAt }: { messages: Msg[]; detailsAt: stri
 
 // ── One draft ────────────────────────────────────────────────────────────────
 
-function DraftCard({ draft, catalog, wooAdmin, onChanged }: {
-  draft: Draft; catalog: Product[]; wooAdmin: string; onChanged: (d: Draft) => void;
+function DraftCard({ draft, catalog, wooAdmin, today, onChanged, onMoved }: {
+  draft: Draft; catalog: Product[]; wooAdmin: string; today: string;
+  onChanged: (d: Draft) => void; onMoved: (d: Draft | null, day: string | null) => void;
 }) {
   const [name, setName] = useState(draft.name ?? '');
   const [phone, setPhone] = useState(draft.phone ?? '');
@@ -240,9 +291,11 @@ function DraftCard({ draft, catalog, wooAdmin, onChanged }: {
         <strong style={{ fontSize: '0.95rem', color: C.ink }}>{draft.fb_name || 'Facebook customer'}</strong>
         <span style={{ fontSize: '0.75rem', color: C.muted }}>{draft.details_at ? `sent details ${dhakaTime(draft.details_at)}` : ''}</span>
         {draft.date_source === 'tag' && (
-          <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#ede9fe', color: '#5b21b6' }}>Labelled for this date</span>
+          <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#ede9fe', color: '#5b21b6' }}>Dated for this day</span>
         )}
         <span style={{ flex: 1 }} />
+        <DateSetter compact conversationId={draft.conversation_id} current={draft.order_date} today={today}
+          onSet={(r) => onMoved(r.draft, r.day)} />
         {draft.chat_link && (
           <a href={draft.chat_link} target="_blank" rel="noreferrer" style={{ fontSize: '0.8rem', color: C.blue, display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
             Open chat <ExternalLink size={12} />
@@ -365,6 +418,77 @@ function DraftCard({ draft, catalog, wooAdmin, onChanged }: {
   );
 }
 
+// ── All chats: give any chat a date ─────────────────────────────────────────
+
+function ChatsPanel({ today, onDated }: { today: string; onDated: (day: string | null) => void }) {
+  const [days, setDays] = useState(3);
+  const [chats, setChats] = useState<ChatSummary[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [onlyOrders, setOnlyOrders] = useState(false);
+
+  const load = useCallback(async (d: number) => {
+    setLoading(true); setError('');
+    try { setChats((await api<{ chats: ChatSummary[] }>(`/api/inbox-orders/chats?days=${d}`)).chats); }
+    catch (e) { setError((e as Error).message); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { load(days); }, [days, load]);
+
+  const shown = (chats ?? []).filter((c) => !onlyOrders || c.phone || c.chosenDate);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="panel" style={{ padding: 14, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 220, fontSize: '0.82rem', color: C.muted }}>
+          Give a chat a date and its order shows on that day, like a Business Suite label. Customers don&apos;t see it.
+        </div>
+        <label style={{ fontSize: '0.8rem', color: C.ink, display: 'inline-flex', gap: 5, alignItems: 'center' }}>
+          <input type="checkbox" checked={onlyOrders} onChange={(e) => setOnlyOrders(e.target.checked)} /> Only chats with a phone number
+        </label>
+        <select value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ ...input, width: 'auto' }}>
+          {[1, 3, 7, 14].map((d) => <option key={d} value={d}>Last {d === 1 ? '24 hours' : `${d} days`}</option>)}
+        </select>
+        <button type="button" onClick={() => load(days)} disabled={loading} style={btn('#fff', C.blue, C.line)}>
+          {loading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} Reload
+        </button>
+      </div>
+      {error && <div style={{ color: C.red, fontSize: '0.82rem', fontWeight: 600 }}>{error}</div>}
+      {loading && !chats && <div style={{ padding: 30, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}><Loader2 size={18} className="spin" /> Reading chats — this takes up to a minute…</div>}
+      {shown.map((c) => (
+        <div key={c.id} className="ibx-chat" style={{ background: '#fff', border: `1px solid ${c.chosenDate ? '#c4b5fd' : C.line}`, borderRadius: 10, padding: '10px 14px' }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: '0.9rem', color: C.ink }}>{c.fbName || 'Facebook customer'}</strong>
+              <span style={{ fontSize: '0.72rem', color: C.muted }}>{dhakaTime(c.updatedAt)}</span>
+              <a href={c.link} target="_blank" rel="noreferrer" style={{ fontSize: '0.74rem', color: C.blue, display: 'inline-flex', gap: 3, alignItems: 'center' }}>Open chat <ExternalLink size={11} /></a>
+            </div>
+            <div style={{ fontSize: '0.8rem', color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {c.lastFromPage ? 'You: ' : ''}{c.lastMessage || '—'}
+            </div>
+            {(c.name || c.phone || c.products.length > 0) && (
+              <div style={{ fontSize: '0.78rem', color: C.ink, marginTop: 3 }}>
+                {[c.name, c.phone, c.address, c.products.join(', ')].filter(Boolean).join(' · ')}
+              </div>
+            )}
+            {c.orderDate && (
+              <div style={{ fontSize: '0.72rem', marginTop: 3, color: c.chosenDate ? '#5b21b6' : C.muted, fontWeight: 600 }}>
+                Order on {dayLabel(c.orderDate)}{c.chosenDate ? '' : ' (day the phone number came)'}
+                {c.draftStatus === 'confirmed' ? ' · placed' : c.draftStatus === 'skipped' ? ' · skipped' : ''}
+              </div>
+            )}
+          </div>
+          <DateSetter conversationId={c.id} current={c.chosenDate} today={today}
+            onSet={(r, chosen) => {
+              setChats((list) => list?.map((x) => (x.id === c.id ? { ...x, chosenDate: chosen, orderDate: r.day, draftStatus: r.draft?.status ?? x.draftStatus } : x)) ?? null);
+              onDated(r.day);
+            }} />
+        </div>
+      ))}
+      {chats && !shown.length && <div className="panel" style={{ padding: 24, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>No chats in this period.</div>}
+    </div>
+  );
+}
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export function InboxOrdersView() {
@@ -375,6 +499,7 @@ export function InboxOrdersView() {
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [wooAdmin, setWooAdmin] = useState('');
   const [tab, setTab] = useState<'pending' | 'confirmed' | 'skipped'>('pending');
+  const [mode, setMode] = useState<'days' | 'chats'>('days');
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [message, setMessage] = useState('');
@@ -418,6 +543,12 @@ export function InboxOrdersView() {
     setDrafts((list) => list?.map((x) => (x.id === d.id ? d : x)) ?? null);
     loadSummary().catch(() => {});
   };
+  const onMoved = (d: Draft | null, day: string | null) => {
+    // Moved to another day: drop it here; same day: refresh it
+    setDrafts((list) => (list ?? []).flatMap((x) => (d && x.conversation_id === d.conversation_id ? (d.order_date === date ? [d] : []) : [x])));
+    if (day && day !== date) setMessage(`Moved to ${dayLabel(day)}.`);
+    loadSummary().catch(() => {});
+  };
 
   const counts = useMemo(() => {
     const c = { pending: 0, confirmed: 0, skipped: 0 };
@@ -436,10 +567,12 @@ export function InboxOrdersView() {
         .ibx-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         .ibx-line { display: grid; grid-template-columns: minmax(0, 1fr) 150px 58px 70px 28px; gap: 6px; align-items: start; }
         .ibx-days { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+        .ibx-chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
         .spin { animation: ibx-spin 1s linear infinite; }
         @keyframes ibx-spin { to { transform: rotate(360deg); } }
         @media (max-width: 900px) {
           .ibx-grid { grid-template-columns: minmax(0, 1fr); }
+          .ibx-chat { grid-template-columns: minmax(0, 1fr); }
           .ibx-line { grid-template-columns: minmax(0, 1fr) 110px 52px; }
           .ibx-line > :nth-child(4) { grid-column: 1 / 3; text-align: left !important; }
         }
@@ -451,7 +584,7 @@ export function InboxOrdersView() {
           <div style={{ flex: 1, minWidth: 240 }}>
             <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Inbox orders</h2>
             <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: C.muted }}>
-              Chats labelled with a date in the Business Suite inbox (like <b>Nov 28</b>) show on that date; other chats show on the day the customer sent their phone number.
+              A chat shows on the date you give it (in <b>All chats</b>, or with the date on its card); otherwise on the day the customer sent their phone number.
               Nothing goes to the website until you press <b>Confirm</b>.
             </p>
           </div>
@@ -485,6 +618,19 @@ export function InboxOrdersView() {
       </div>
 
       <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 8, padding: 4, border: `1px solid ${C.line}`, width: 'fit-content', maxWidth: '100%', overflowX: 'auto' }}>
+        {([['days', 'Orders by date'], ['chats', 'All chats']] as const).map(([k, t]) => (
+          <button key={k} type="button" onClick={() => setMode(k)}
+            style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: '0.83rem', fontFamily: 'inherit', whiteSpace: 'nowrap',
+              fontWeight: mode === k ? 700 : 500, background: mode === k ? '#5b21b6' : 'transparent', color: mode === k ? '#fff' : '#6b7280' }}>
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'chats' ? (
+        <ChatsPanel today={today} onDated={(d) => { loadSummary().catch(() => {}); if (d === date) loadDay(date); }} />
+      ) : (<>
+      <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 8, padding: 4, border: `1px solid ${C.line}`, width: 'fit-content', maxWidth: '100%', overflowX: 'auto' }}>
         {([['pending', 'Waiting'], ['confirmed', 'Placed'], ['skipped', 'Skipped']] as const).map(([k, t]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
             style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: '0.83rem', fontFamily: 'inherit', whiteSpace: 'nowrap',
@@ -497,7 +643,7 @@ export function InboxOrdersView() {
       {loading && !drafts ? (
         <div style={{ padding: 30, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}><Loader2 size={18} className="spin" /> Loading…</div>
       ) : shown.length ? (
-        shown.map((d) => <DraftCard key={`${d.id}:${d.updated_at}`} draft={d} catalog={catalog} wooAdmin={wooAdmin} onChanged={onChanged} />)
+        shown.map((d) => <DraftCard key={`${d.id}:${d.updated_at}`} draft={d} catalog={catalog} wooAdmin={wooAdmin} today={today} onChanged={onChanged} onMoved={onMoved} />)
       ) : (
         <div className="panel" style={{ padding: 28, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>
           {drafts && drafts.length === 0
@@ -505,6 +651,7 @@ export function InboxOrdersView() {
             : tab === 'pending' ? 'Nothing waiting — every order for this day is placed or skipped.' : `No ${tab === 'confirmed' ? 'placed' : 'skipped'} orders for this day.`}
         </div>
       )}
+      </>)}
     </section>
   );
 }

@@ -231,3 +231,11 @@ test('webhook payload → label events', async () => {
   assert.equal(ev[0].label_name, 'Nov 28');
   assert.equal(ev[0].action, 'add');
 });
+
+test('an in-app date ("28 Nov 2026") works like a label, and the latest date wins', async () => {
+  const { parseLabelDate } = await import('../extract');
+  assert.equal(parseLabelDate('28 Nov 2026', new Date().toISOString()), '2026-11-28');
+  const msgs = [cust('11-25T20:00', 'Rahim Uddin\n01512345678\nMirpur 10, Dhaka')];
+  const [o] = findOrders(msgs, catalog, [{ name: 'Nov 27', at: at('11-25T21:00') }, { name: '28 Nov 2026', at: at('11-26T09:00') }]);
+  assert.equal(o.orderDate, '2026-11-28');
+});

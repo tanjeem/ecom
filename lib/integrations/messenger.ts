@@ -170,3 +170,19 @@ export async function labelsForUser(psid: string): Promise<string[] | null> {
   }
   return (data.data ?? []).map((l: { page_label_name?: string; name?: string }) => l.page_label_name ?? l.name ?? '').filter(Boolean);
 }
+
+/** One conversation by its id (t_…). */
+export async function getConversation(id: string): Promise<Conversation | null> {
+  const page = await getPage();
+  type Row = { id: string; updated_time: string; link?: string; participants?: { data: { id: string; name: string }[] } };
+  const c = await graph<Row>(`${G}/${encodeURIComponent(id)}?fields=id,updated_time,link,participants&access_token=${page.token}`).catch(() => null);
+  if (!c?.id) return null;
+  const customer = c.participants?.data.find((p) => p.id !== page.id);
+  return {
+    id: c.id,
+    updatedAt: c.updated_time,
+    link: c.link ? `https://www.facebook.com${c.link}` : 'https://business.facebook.com/latest/inbox/all',
+    customerName: customer?.name ?? '',
+    customerId: customer?.id ?? '',
+  };
+}
