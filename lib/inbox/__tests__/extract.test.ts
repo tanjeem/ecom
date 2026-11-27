@@ -239,3 +239,10 @@ test('an in-app date ("28 Nov 2026") works like a label, and the latest date win
   const [o] = findOrders(msgs, catalog, [{ name: 'Nov 27', at: at('11-25T21:00') }, { name: '28 Nov 2026', at: at('11-26T09:00') }]);
   assert.equal(o.orderDate, '2026-11-28');
 });
+
+test('igThreadId extracts the Business Suite selected_item_id from a Graph API Instagram thread id', async () => {
+  const { igThreadId } = await import('../../integrations/messenger');
+  const sample = 'aWdfZAG06MTpJR01lc3NhZA2VUaHJlYWQ6MTc4NDE0MDgxNDcxNTU5Mjc6MzQwMjgyMzY2ODQxNzEwMzAxMjQ0MjU5MzM3MTQ4ODI5OTQwMTgy';
+  assert.equal(igThreadId(sample), '340282366841710301244259337148829940182');
+  assert.equal(igThreadId('t_1517733181425182'), null);
+});

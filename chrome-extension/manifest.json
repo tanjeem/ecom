@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "ThreadOps Business Suite Label Sync",
+  "version": "1.0.0",
+  "description": "Sync Meta Business Suite date labels (e.g. Nov 28) to ThreadOps Inbox Orders — live as you label or in bulk from a filtered list.",
+  "permissions": ["storage", "activeTab"],
+  "host_permissions": [
+    "https://business.facebook.com/*",
+    "https://*.vercel.app/*",
+    "http://localhost:3000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://business.facebook.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "ThreadOps Label Sync"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

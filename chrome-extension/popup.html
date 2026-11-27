@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ThreadOps Label Sync</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot"></span>
+      <div>
+        <h1>ThreadOps Label Sync</h1>
+        <p id="conn-badge" class="muted">Checking connection…</p>
+      </div>
+    </div>
+    <button id="toggle-settings" class="icon-btn" type="button" title="Settings">⚙</button>
+  </header>
+
+  <section id="settings-panel" class="card hidden">
+    <label>
+      Website URL
+      <input id="server-url" type="url" placeholder="https://ecom-tau-pearl.vercel.app" />
+    </label>
+    <label>
+      Sync Key
+      <input id="sync-key" type="password" placeholder="Paste INBOX_SYNC_KEY" />
+    </label>
+    <div class="row">
+      <button id="save-settings" class="btn secondary" type="button">Save &amp; test</button>
+      <span id="settings-status" class="status"></span>
+    </div>
+  </section>
+
+  <section id="not-inbox" class="card hidden">
+    <p class="muted">Open Meta Business Suite Inbox to sync date labels to your website.</p>
+    <a class="btn primary" href="https://business.facebook.com/latest/inbox/all" target="_blank" rel="noreferrer">Open Business Suite Inbox</a>
+  </section>
+
+  <section id="inbox-panel" class="card hidden">
+    <div class="summary">
+      <span id="row-count">0 chats visible</span>
+      <span id="filter-pill" class="pill hidden"></span>
+    </div>
+
+    <label>
+      Target order date
+      <input id="target-date" type="date" />
+    </label>
+
+    <div class="actions">
+      <button id="sync-list" class="btn primary" type="button">Sync visible list to date</button>
+      <button id="sync-chips" class="btn secondary hidden" type="button">Sync rows with date chips</button>
+    </div>
+
+    <label class="check">
+      <input id="auto-sync" type="checkbox" checked />
+      <span>Auto-sync whenever I add a date label to an open chat</span>
+    </label>
+
+    <div id="result-box" class="result hidden"></div>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

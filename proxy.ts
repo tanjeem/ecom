@@ -3,7 +3,7 @@ import { SESSION_COOKIE, verifySession } from '@/lib/auth';
 
 // Reachable without a session. Webhooks authenticate themselves; cron jobs
 // must carry Vercel's CRON_SECRET.
-const PUBLIC_PATHS = ['/login', '/api/auth/login', '/api/auth/logout', '/api/pathao/webhook', '/api/facebook/webhook'];
+const PUBLIC_PATHS = ['/login', '/api/auth/login', '/api/auth/logout', '/api/pathao/webhook', '/api/facebook/webhook', '/api/inbox-orders/label-sync'];
 
 export async function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;

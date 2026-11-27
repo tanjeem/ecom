@@ -1,7 +1,8 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { getWooCatalog, getWooOrdersWithPhones, type WooOrderByPhone } from '@/lib/integrations/woocommerce';
 import {
-  listConversationsSince, fetchMessagesSince, conversationForUser, getConversation, labelsForUser, type Conversation,
+  listConversationsSince, listConversationsWithLast, fetchMessagesSince, conversationForUser, getConversation, labelsForUser,
+  type Conversation, type Platform,
 } from '@/lib/integrations/messenger';
 import { activeDateLabels } from './labels';
 import { findOrders, dhakaDay, dhakaDayStart, parseLabelDate, type CatalogProduct, type ChatLabel, type OrderCandidate } from './extract';
@@ -36,7 +37,12 @@ export type DraftRow = {
   updated_at: string;
 };
 
-type ChatDateRow = { conversation_id: string; psid: string | null; fb_name: string | null; order_date: string; set_by: string | null; set_at: string };
+type ChatDateRow = {
+  conversation_id: string; psid: string | null; fb_name: string | null;
+  order_date: string | null;      // null: date taken off in the app (row kept to remember label_date)
+  label_date: string | null;      // what the chat's Business Suite labels last said (Chrome add-on)
+  set_by: string | null; set_at: string;
+};
 
 const DAY = 24 * 3600_000;
 let catalogCache: { at: number; data: CatalogProduct[] } | null = null;
@@ -93,7 +99,7 @@ async function labelsOf(c: Conversation, webhook: Map<string, ChatLabel[]>, app:
     if (parseLabelDate(name, c.updatedAt) && !labels.some((l) => l.name === name)) labels.push({ name, at: c.updatedAt });
   }
   const chosen = app.get(c.id);
-  if (chosen) labels.push({ name: labelFor(chosen.order_date), at: chosen.set_at });
+  if (chosen?.order_date) labels.push({ name: labelFor(chosen.order_date), at: chosen.set_at });
   return labels;
 }
 
@@ -179,7 +185,11 @@ export async function scanInboxDay(day: string): Promise<ScanResult> {
   const perChat = await inBatches(conversations, 8, async (c) => {
     try {
       const labels = await labelsOf(c, webhook, app);
-      return { c, orders: (await ordersIn(c, catalog, labels, horizon)).filter((o) => o.orderDate === day) };
+      // Chats given a date manually or by label might have received the phone number weeks earlier
+      const chatHorizon = app.get(c.id)?.order_date === day || labels.some((l) => parseLabelDate(l.name, l.at) === day)
+        ? new Date(Math.min(horizon.getTime(), dhakaDayStart(day).getTime() - 30 * DAY))
+        : horizon;
+      return { c, orders: (await ordersIn(c, catalog, labels, chatHorizon)).filter((o) => o.orderDate === day) };
     } catch {
       failedChats++;
       return { c, orders: [] as OrderCandidate[] };
@@ -216,15 +226,39 @@ export async function scanInboxDay(day: string): Promise<ScanResult> {
 /**
  * Put a chat's latest order on `day` (or, with null, take the chosen date off).
  * Its pending draft moves along — with any edits — and is refreshed from the chat.
+ * When `labelDate` is passed (from the Business Suite Chrome add-on), we also
+ * record which label date produced this, so re-scanning the same label never
+ * overwrites a date subsequently changed or cleared in the app.
  */
-export async function setChatDate(conversationId: string, day: string | null, user: string | null): Promise<{ draft: DraftRow | null; day: string | null }> {
-  const c = await getConversation(conversationId);
+export async function setChatDate(
+  conversationId: string,
+  day: string | null,
+  user: string | null,
+  displayName?: string,
+  options?: { labelDate?: string | null },
+): Promise<{ draft: DraftRow | null; day: string | null }> {
+  const [c, existingDateRow] = await Promise.all([
+    getConversation(conversationId),
+    supabaseAdmin.from(CHAT_DATES).select('*').eq('conversation_id', conversationId).maybeSingle().then((r) => (r.data as ChatDateRow | null)),
+  ]);
   if (!c) throw new Error('Chat not found on Facebook');
+  // Business Suite shows Instagram customers by display name; the API only gives the username
+  if (displayName) c.customerName = displayName;
+  else if (c.platform === 'instagram' && existingDateRow?.fb_name) c.customerName = existingDateRow.fb_name;
 
+  const now = new Date().toISOString();
   if (day) {
-    const { error } = await supabaseAdmin.from(CHAT_DATES).upsert({
-      conversation_id: c.id, psid: c.customerId, fb_name: c.customerName, order_date: day, set_by: user, set_at: new Date().toISOString(),
-    });
+    const row: Record<string, unknown> = {
+      conversation_id: c.id, psid: c.customerId, fb_name: c.customerName, order_date: day, set_by: user, set_at: now,
+    };
+    if (options?.labelDate !== undefined) row.label_date = options.labelDate;
+    const { error } = await supabaseAdmin.from(CHAT_DATES).upsert(row);
+    if (error) throw new Error(error.message);
+  } else if (existingDateRow?.label_date) {
+    // Keep the row so we remember the last Business Suite label and don't re-apply it next sync
+    const { error } = await supabaseAdmin.from(CHAT_DATES)
+      .update({ order_date: null, set_by: user, set_at: now })
+      .eq('conversation_id', c.id);
     if (error) throw new Error(error.message);
   } else {
     const { error } = await supabaseAdmin.from(CHAT_DATES).delete().eq('conversation_id', c.id);
@@ -237,7 +271,7 @@ export async function setChatDate(conversationId: string, day: string | null, us
     chatDates([c.id]),
   ]);
   const labels = await labelsOf(c, webhook, app);
-  const orders = await ordersIn(c, catalog, labels, new Date(Date.now() - 14 * DAY));
+  const orders = await ordersIn(c, catalog, labels, new Date(Date.now() - 30 * DAY));
   const latest = orders.at(-1);
   const target = day ?? latest?.orderDate ?? null;
 
@@ -277,13 +311,76 @@ export async function setChatDate(conversationId: string, day: string | null, us
 
 export type ChatSummary = {
   id: string;
+  platform: Platform;
   fbName: string;
   link: string;
   updatedAt: string;
   lastMessage: string;
   lastFromPage: boolean;
-  chosenDate: string | null;            // set in the app
+  chosenDate: string | null;            // set in the app or synced from Business Suite
   orderDate: string | null;             // where its latest order sits now
+  name: string;
+  phone: string;
+  address: string;
+  products: string[];
+  draftStatus: DraftRow['status'] | null;
+  inspected: boolean;
+};
+
+/**
+ * Chats active in the last `days` days, newest first.
+ * Loads quickly in ~2–5s from conversation headers + saved drafts/dates;
+ * uninspected chats can be enriched in small batches via inspectChats().
+ */
+export async function recentChats(days: number): Promise<ChatSummary[]> {
+  const since = new Date(Date.now() - days * DAY);
+  const convs = await listConversationsWithLast(since, 200);
+  const ids = convs.map((c) => c.id);
+  const [app, draftsRes] = await Promise.all([
+    chatDates(ids),
+    ids.length
+      ? supabaseAdmin.from(DRAFTS)
+          .select('conversation_id,order_date,status,name,phone,address,items,updated_at')
+          .in('conversation_id', ids)
+          .order('updated_at', { ascending: false })
+      : Promise.resolve({ data: [] as Partial<DraftRow>[] }),
+  ]);
+
+  const draftsOf = new Map<string, Partial<DraftRow>[]>();
+  for (const r of (draftsRes.data ?? []) as Partial<DraftRow>[]) {
+    if (!r.conversation_id) continue;
+    draftsOf.set(r.conversation_id, [...(draftsOf.get(r.conversation_id) ?? []), r]);
+  }
+
+  return convs.map((c): ChatSummary => {
+    const chosenRow = app.get(c.id);
+    const chosen = chosenRow?.order_date ?? null;
+    const drafts = draftsOf.get(c.id) ?? [];
+    const d = (chosen ? drafts.find((x) => x.order_date === chosen) : undefined) ?? drafts[0];
+    const orderDate = d?.order_date ?? chosen;
+    return {
+      id: c.id,
+      platform: c.platform,
+      fbName: chosenRow?.fb_name || c.customerName,
+      link: c.link,
+      updatedAt: c.updatedAt,
+      lastMessage: c.last ? (c.last.text || (c.last.attachment ? '📷 Attachment / link' : '')) : '',
+      lastFromPage: c.last?.fromPage ?? false,
+      chosenDate: chosen,
+      orderDate,
+      name: d?.name ?? '',
+      phone: d?.phone ?? '',
+      address: d?.address ?? '',
+      products: (d?.items ?? []).map((i) => i.product).filter(Boolean),
+      draftStatus: d?.status ?? null,
+      inspected: Boolean(d),
+    };
+  });
+}
+
+export type ChatInspection = {
+  id: string;
+  orderDate: string | null;
   name: string;
   phone: string;
   address: string;
@@ -291,41 +388,45 @@ export type ChatSummary = {
   draftStatus: DraftRow['status'] | null;
 };
 
-/** Chats active in the last `days` days, newest first, each with what the reader found. */
-export async function recentChats(days: number): Promise<ChatSummary[]> {
-  const since = new Date(Date.now() - days * DAY);
-  const [catalog, convs, webhook] = await Promise.all([
+/** Read messages for a small batch of chats to extract customer order details & date tags. */
+export async function inspectChats(conversationIds: string[]): Promise<ChatInspection[]> {
+  const ids = conversationIds.slice(0, 20);
+  if (!ids.length) return [];
+  const [catalog, webhook, app, draftsRes] = await Promise.all([
     loadInboxCatalog(),
-    listConversationsSince(since, 150),
     activeDateLabels().catch(() => new Map<string, ChatLabel[]>()),
+    chatDates(ids),
+    supabaseAdmin.from(DRAFTS).select('conversation_id,order_date,status').in('conversation_id', ids),
   ]);
-  const app = await chatDates(convs.map((c) => c.id));
-  const { data: rows } = await supabaseAdmin.from(DRAFTS).select('conversation_id,order_date,status').in('conversation_id', convs.length ? convs.map((c) => c.id) : ['-']);
   const draftsOf = new Map<string, { order_date: string; status: DraftRow['status'] }[]>();
-  for (const r of rows ?? []) draftsOf.set(r.conversation_id, [...(draftsOf.get(r.conversation_id) ?? []), r]);
+  for (const r of (draftsRes.data ?? []) as { conversation_id: string; order_date: string; status: DraftRow['status'] }[]) {
+    draftsOf.set(r.conversation_id, [...(draftsOf.get(r.conversation_id) ?? []), r]);
+  }
+  const since = new Date(Date.now() - 21 * DAY);
 
-  return inBatches(convs, 8, async (c): Promise<ChatSummary> => {
-    const labels = await labelsOf(c, webhook, app);
-    const earliest = Math.min(since.getTime() - 4 * DAY, ...labels.map((l) => new Date(l.at).getTime() - 7 * DAY));
-    const messages = await fetchMessagesSince(c.id, new Date(earliest)).catch(() => []);
+  return inBatches(ids, 12, async (id): Promise<ChatInspection> => {
+    const chosenRow = app.get(id);
+    const chosen = chosenRow?.order_date ?? null;
+    const labels: ChatLabel[] = [];
+    if (chosen) labels.push({ name: labelFor(chosen), at: chosenRow!.set_at });
+    if (webhook.size) {
+      const c = await getConversation(id).catch(() => null);
+      if (c) {
+        for (const l of webhook.get(c.customerId) ?? []) labels.push(l);
+      }
+    }
+    const earliest = Math.min(since.getTime(), ...labels.map((l) => new Date(l.at).getTime() - 7 * DAY));
+    const messages = await fetchMessagesSince(id, new Date(earliest)).catch(() => []);
     const o = findOrders(messages, catalog, labels).at(-1);
-    const last = messages.filter((m) => !m.id.endsWith(':post')).at(-1);
-    const chosen = app.get(c.id)?.order_date ?? null;
     const orderDate = o?.orderDate ?? chosen;
     return {
-      id: c.id,
-      fbName: c.customerName,
-      link: c.link,
-      updatedAt: c.updatedAt,
-      lastMessage: last ? (last.text || (last.images.length ? '📷 Photo' : last.links.length ? '🔗 Link' : '')) : '',
-      lastFromPage: last?.fromPage ?? false,
-      chosenDate: chosen,
+      id,
       orderDate,
       name: o?.name ?? '',
       phone: o?.phone ?? '',
       address: o?.address ?? '',
       products: (o?.items ?? []).map((i) => i.product).filter(Boolean),
-      draftStatus: draftsOf.get(c.id)?.find((d) => d.order_date === orderDate)?.status ?? null,
+      draftStatus: draftsOf.get(id)?.find((d) => d.order_date === orderDate)?.status ?? null,
     };
   });
 }
