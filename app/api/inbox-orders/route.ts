@@ -29,13 +29,16 @@ export async function GET(req: NextRequest) {
     }
 
     if (sp.get('confirmed')) {
-      const { data, error } = await supabaseAdmin.from(DRAFTS)
-        .select('*')
-        .eq('status', 'confirmed')
-        .order('confirmed_at', { ascending: false })
-        .limit(300);
+      const [{ data, error }, catalog] = await Promise.all([
+        supabaseAdmin.from(DRAFTS)
+          .select('*')
+          .eq('status', 'confirmed')
+          .order('confirmed_at', { ascending: false })
+          .limit(300),
+        loadInboxCatalog().catch(() => []),
+      ]);
       if (error) throw new Error(error.message);
-      return NextResponse.json({ orders: data ?? [], today: dhakaDay(new Date().toISOString()) });
+      return NextResponse.json({ orders: data ?? [], catalog, today: dhakaDay(new Date().toISOString()) });
     }
 
     const date = sp.get('date');

@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { Package } from 'lucide-react';
 import type { CommerceOrder, OrderStatus } from '@/lib/types/commerce';
 import { ORDER_STATUSES, STATUS_LABEL, STATUS_STYLE } from '@/lib/orderStatus';
 
@@ -23,7 +24,7 @@ const PATHAO_COLOR: Record<string, string> = {
   'Received at Last Mile Hub':'#2563eb',
   'Return':                   '#c23a3a',
   'Returned to Merchant':     '#c23a3a',
-  'Paid Return':               '#c23a3a',
+  'Paid Return':              '#c23a3a',
   'Pickup Failed':            '#c23a3a',
   'Pickup Cancelled':         '#c23a3a',
   'Delivery Failed':          '#c23a3a',
@@ -63,6 +64,51 @@ function PhoneCell({ raw }: { readonly raw: string }) {
     >
       {phone || '—'}
     </a>
+  );
+}
+
+function OrderItemsCell({ order }: { readonly order: CommerceOrder }) {
+  const lines = order.lineItems?.length ? order.lineItems : null;
+  if (!lines) {
+    return <span style={{ fontSize: '0.8rem', color: '#475569' }}>{order.items || '—'}</span>;
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 210 }}>
+      {lines.map((li, idx) => (
+        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {li.image ? (
+            <img
+              src={li.image}
+              alt={li.name}
+              style={{ width: 36, height: 36, objectFit: 'cover', borderRadius: 6, border: '1px solid #e2e8f0', flexShrink: 0, background: '#f8fafc' }}
+            />
+          ) : (
+            <div style={{ width: 36, height: 36, borderRadius: 6, border: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: '#94a3b8' }}>
+              <Package size={15} />
+            </div>
+          )}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ fontSize: '0.79rem', fontWeight: 600, color: '#1e293b', lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={li.name}>
+              {li.name}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
+              {li.size && (
+                <span style={{ fontSize: '0.67rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#f1f5f9', color: '#334155', border: '1px solid #e2e8f0' }}>
+                  {li.size}
+                </span>
+              )}
+              <span style={{
+                fontSize: '0.67rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4,
+                background: li.quantity > 1 ? '#fef3c7' : '#eff6ff',
+                color: li.quantity > 1 ? '#92400e' : '#1d4ed8',
+              }}>
+                Qty {li.quantity}
+              </span>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -122,8 +168,10 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
               <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 4, lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                 {[order.address, order.city].filter(Boolean).join(', ') || '—'}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 6, fontSize: '0.74rem' }}>
-                <span style={{ color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{order.items || '—'}</span>
+              <div style={{ marginTop: 8 }}>
+                <OrderItemsCell order={order} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6, fontSize: '0.74rem' }}>
                 <span style={{ color: pathaoColor(order.pathaoStatus || 'Not Booked'), fontWeight: 700, whiteSpace: 'nowrap' }}>{order.pathaoStatus || 'Not Booked'}</span>
               </div>
             </div>
@@ -136,7 +184,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
     </div>
 
     <div className="table-wrap orders-table" style={{ overflowX: 'auto' }}>
-      <table style={{ minWidth: 1000 }}>
+      <table style={{ minWidth: 1080 }}>
         <thead>
           <tr>
             <th style={{ width: 36 }}>
@@ -146,7 +194,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
             <th>Customer</th>
             <th>Phone</th>
             <th>Address</th>
-            <th>Items</th>
+            <th>Products</th>
             <th style={{ textAlign: 'right' }}>COD</th>
             <th>Status</th>
             <th>Pathao</th>
@@ -179,13 +227,13 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
                 </td>
 
                 <td>
-                  <div style={{ fontSize: '0.8rem', color: '#374151', width: 230, whiteSpace: 'normal', wordBreak: 'break-word', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                  <div style={{ fontSize: '0.8rem', color: '#374151', width: 210, whiteSpace: 'normal', wordBreak: 'break-word', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                     {[order.address, order.city].filter(Boolean).join(', ') || '—'}
                   </div>
                 </td>
 
-                <td style={{ fontSize: '0.8rem', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {order.items || '—'}
+                <td style={{ maxWidth: 270, paddingTop: 8, paddingBottom: 8 }}>
+                  <OrderItemsCell order={order} />
                 </td>
 
                 {/* COD (amount to collect) */}
@@ -193,7 +241,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
                   {order.payable ? `৳${order.payable.toLocaleString()}` : '—'}
                 </td>
 
-<td onClick={(e) => e.stopPropagation()}>
+                <td onClick={(e) => e.stopPropagation()}>
                   <select
                     value={order.status}
                     onChange={(e) => onStatusChange(order, e.target.value as OrderStatus)}

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircle, RefreshCw, Loader2, ExternalLink, CheckCircle, AlertTriangle, Trash2, Plus, Undo2, Save, Search, CalendarDays, X, Truck } from 'lucide-react';
+import { MessageCircle, RefreshCw, Loader2, ExternalLink, CheckCircle, AlertTriangle, Trash2, Plus, Undo2, Save, Search, CalendarDays, X, Truck, Package } from 'lucide-react';
 
 // ── Types (mirror lib/inbox) ─────────────────────────────────────────────────
 
@@ -70,6 +70,204 @@ function draftCod(d: Pick<Draft, 'items' | 'delivery_charge' | 'order_type' | 'c
   if (d.order_type === 'exchange') return delivery;
   const itemsTotal = (d.items ?? []).reduce((s, i) => s + Number(i.price || 0) * Number(i.qty || 1), 0);
   return itemsTotal + delivery;
+}
+
+function resolveLineDisplay(line: Line, catalog: Product[]) {
+  const raw = (line.product || '').trim();
+  const suffix = raw.match(/\s+-\s+([A-Za-z0-9]{1,5})$/);
+  const size = (line.size || suffix?.[1] || '').toUpperCase() || undefined;
+  const name = suffix && size && suffix[1].toUpperCase() === size ? raw.slice(0, suffix.index).trim() : raw;
+  const match = (line.productId ? catalog.find((p) => p.id === line.productId) : undefined)
+    ?? catalog.find((p) => p.name.toLowerCase() === name.toLowerCase());
+  return { name: name || 'Product', size, qty: Math.max(1, Number(line.qty) || 1), image: match?.image || null };
+}
+
+function InboxOrderItems({ items, catalog }: { items: Line[]; catalog: Product[] }) {
+  if (!items.length) return <span style={{ color: C.muted, fontSize: '0.78rem' }}>—</span>;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 210 }}>
+      {items.map((line, i) => {
+        const { name, size, qty, image } = resolveLineDisplay(line, catalog);
+        return (
+          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {image ? (
+              <img src={image} alt={name} style={{ width: 38, height: 38, objectFit: 'cover', borderRadius: 6, border: '1px solid #e2e8f0', flexShrink: 0, background: '#f8fafc' }} />
+            ) : (
+              <div style={{ width: 38, height: 38, borderRadius: 6, border: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: '#94a3b8' }}>
+                <Package size={15} />
+              </div>
+            )}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#1e293b', lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={name}>
+                {name}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
+                {size && (
+                  <span style={{ fontSize: '0.67rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#f1f5f9', color: '#334155', border: '1px solid #e2e8f0' }}>
+                    {size}
+                  </span>
+                )}
+                <span style={{
+                  fontSize: '0.67rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4,
+                  background: qty > 1 ? '#fef3c7' : '#eff6ff',
+                  color: qty > 1 ? '#92400e' : '#1d4ed8',
+                }}>
+                  Qty {qty}
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ConfirmedOrdersTable({
+  orders, catalog, selected, onToggle, onToggleAll, onBookOne, busyId, showDate, onJumpDay,
+}: {
+  orders: Draft[];
+  catalog: Product[];
+  selected: string[];
+  onToggle: (id: string) => void;
+  onToggleAll: (ids: string[]) => void;
+  onBookOne: (id: string) => void;
+  busyId: string | null;
+  showDate?: boolean;
+  onJumpDay?: (day: string) => void;
+}) {
+  const readyIds = orders.filter((d) => !d.pathao_consignment_id).map((d) => d.id);
+  const allReadySelected = readyIds.length > 0 && readyIds.every((id) => selected.includes(id));
+
+  return (
+    <>
+      <div className="ibx-mobile-cards" style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 12, overflow: 'hidden' }}>
+        {orders.map((d) => {
+          const cod = draftCod(d);
+          const canBook = !d.pathao_consignment_id;
+          const isSel = selected.includes(d.id);
+          const refLabel = d.order_number || (d.woo_order_id ? `#${d.woo_order_id}` : '');
+          return (
+            <div key={d.id} style={{ padding: 14, borderBottom: `1px solid ${C.line}`, background: isSel ? '#eff6ff' : undefined, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {canBook && <input type="checkbox" checked={isSel} onChange={() => onToggle(d.id)} style={{ width: 16, height: 16 }} />}
+                <strong style={{ fontSize: '0.9rem', color: C.ink }}>{d.name || d.fb_name || 'Customer'}</strong>
+                {refLabel && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: '#334155' }}>{refLabel}</span>}
+                {d.order_type === 'exchange' && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>Exchange</span>}
+                <span style={{ marginLeft: 'auto', fontWeight: 800, fontSize: '0.92rem', color: C.ink }}>{money(cod)}</span>
+              </div>
+              <div style={{ fontSize: '0.78rem', color: C.muted, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <a href={`tel:${d.phone}`} style={{ color: C.blue, fontFamily: 'monospace', textDecoration: 'none' }}>{d.phone || '—'}</a>
+                <span>· {d.address || '—'}</span>
+              </div>
+              <InboxOrderItems items={d.items ?? []} catalog={catalog} />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 4 }}>
+                <span style={{ fontSize: '0.72rem', color: C.green, fontWeight: 600 }}>
+                  {d.stock_deducted ? 'Stock deducted' : 'Confirmed'}{showDate ? ` · ${dayLabel(d.order_date)}` : ''}
+                </span>
+                {d.pathao_consignment_id ? (
+                  <span style={{ fontSize: '0.74rem', fontWeight: 700, padding: '4px 9px', borderRadius: 7, background: '#eef4ff', color: C.blue, border: '1px solid #bfdbfe', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Truck size={12} /> {d.pathao_status || 'Booked'} · {d.pathao_consignment_id}
+                  </span>
+                ) : (
+                  <button type="button" onClick={() => onBookOne(d.id)} disabled={!!busyId} style={{ ...btn('#e11d48'), padding: '6px 12px', fontSize: '0.78rem' }}>
+                    {busyId === d.id ? <Loader2 size={13} className="spin" /> : <Truck size={13} />} Send to Pathao
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="table-wrap ibx-desktop-table" style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)', overflowX: 'auto' }}>
+        <table style={{ width: '100%', minWidth: 980, borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>
+              <th style={{ width: 38, padding: '10px 12px' }}>
+                {readyIds.length > 0 && (
+                  <input type="checkbox" aria-label="Select all ready" checked={allReadySelected}
+                    onChange={() => onToggleAll(allReadySelected ? [] : readyIds)} />
+                )}
+              </th>
+              <th style={{ textAlign: 'left', padding: '10px 12px' }}>Order</th>
+              <th style={{ textAlign: 'left', padding: '10px 12px' }}>Customer</th>
+              <th style={{ textAlign: 'left', padding: '10px 12px' }}>Address</th>
+              <th style={{ textAlign: 'left', padding: '10px 12px' }}>Products</th>
+              <th style={{ textAlign: 'right', padding: '10px 12px' }}>COD</th>
+              <th style={{ textAlign: 'right', padding: '10px 14px' }}>Pathao</th>
+            </tr>
+          </thead>
+          <tbody>
+            {orders.map((d) => {
+              const cod = draftCod(d);
+              const canBook = !d.pathao_consignment_id;
+              const isSel = selected.includes(d.id);
+              const refLabel = d.order_number || (d.woo_order_id ? `#${d.woo_order_id}` : 'IBX');
+              return (
+                <tr key={d.id} style={{ borderTop: `1px solid ${C.line}`, background: isSel ? '#eff6ff' : undefined }}>
+                  <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
+                    {canBook && (
+                      <input type="checkbox" checked={isSel} onChange={() => onToggle(d.id)} aria-label={`Select ${refLabel}`} style={{ width: 15, height: 15, cursor: 'pointer' }} />
+                    )}
+                  </td>
+                  <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.82rem', color: C.ink, fontFamily: 'monospace' }}>{refLabel}</span>
+                      {d.order_type === 'exchange' && (
+                        <span style={{ fontSize: '0.67rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#fef3c7', color: '#92400e' }}>Exchange</span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: C.muted, marginTop: 2 }}>
+                      {showDate && onJumpDay ? (
+                        <button type="button" onClick={() => onJumpDay(d.order_date)}
+                          style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', color: C.blue, fontSize: '0.72rem', fontWeight: 600, fontFamily: 'inherit' }}>
+                          {dayLabel(d.order_date)}
+                        </button>
+                      ) : (d.confirmed_at ? dhakaTime(d.confirmed_at) : '')}
+                    </div>
+                  </td>
+                  <td style={{ padding: '10px 12px', verticalAlign: 'middle', maxWidth: 180 }}>
+                    <div style={{ fontWeight: 600, fontSize: '0.85rem', color: C.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={d.name || d.fb_name || ''}>
+                      {d.name || d.fb_name || 'Customer'}
+                    </div>
+                    <a href={`tel:${d.phone}`} style={{ fontSize: '0.78rem', color: C.blue, fontFamily: 'monospace', textDecoration: 'none' }}>
+                      {d.phone || '—'}
+                    </a>
+                  </td>
+                  <td style={{ padding: '10px 12px', verticalAlign: 'middle', maxWidth: 230 }}>
+                    <div style={{ fontSize: '0.79rem', color: '#374151', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }} title={d.address || ''}>
+                      {d.address || '—'}
+                    </div>
+                  </td>
+                  <td style={{ padding: '10px 12px', verticalAlign: 'middle', maxWidth: 270 }}>
+                    <InboxOrderItems items={d.items ?? []} catalog={catalog} />
+                  </td>
+                  <td style={{ padding: '10px 12px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.88rem', color: C.ink }}>{money(cod)}</div>
+                    {d.stock_deducted && <div style={{ fontSize: '0.68rem', color: C.green, fontWeight: 600, marginTop: 2 }}>Stock deducted</div>}
+                  </td>
+                  <td style={{ padding: '10px 14px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    {d.pathao_consignment_id ? (
+                      <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                        <span style={{ fontSize: '0.76rem', fontWeight: 700, color: C.blue }}>{d.pathao_status || 'Booked'}</span>
+                        <span style={{ fontSize: '0.7rem', color: '#94a3b8', fontFamily: 'monospace', marginTop: 1 }}>{d.pathao_consignment_id}</span>
+                      </div>
+                    ) : (
+                      <button type="button" onClick={() => onBookOne(d.id)} disabled={!!busyId}
+                        style={{ ...btn('#e11d48'), padding: '6px 12px', fontSize: '0.77rem' }}>
+                        {busyId === d.id ? <Loader2 size={13} className="spin" /> : <Truck size={13} />} Send to Pathao
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
 }
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -704,9 +902,10 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
   stores: PathaoStore[]; storeId: number | null; onStoreChange: (id: number) => void; onJumpDay: (day: string) => void;
 }) {
   const [orders, setOrders] = useState<Draft[] | null>(null);
+  const [catalog, setCatalog] = useState<Product[]>([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [booking, setBooking] = useState(false);
+  const [bookingId, setBookingId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'ready' | 'booked' | 'exchange' | 'new'>('all');
   const [selected, setSelected] = useState<string[]>([]);
@@ -716,8 +915,9 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
   const load = useCallback(async () => {
     setLoading(true); setErr('');
     try {
-      const r = await api<{ orders: Draft[] }>('/api/inbox-orders?confirmed=1');
+      const r = await api<{ orders: Draft[]; catalog?: Product[] }>('/api/inbox-orders?confirmed=1');
       setOrders(r.orders);
+      if (r.catalog) setCatalog(r.catalog);
     } catch (e) { setErr((e as Error).message); }
     finally { setLoading(false); }
   }, []);
@@ -735,7 +935,7 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
   };
 
   const bookOne = async (id: string) => {
-    setBooking(true); setErr(''); setMsg('');
+    setBookingId(id); setErr(''); setMsg('');
     try {
       const r = await api<{ succeeded: { consignmentId: string }[]; drafts: Draft[] }>('/api/inbox-orders/pathao', {
         method: 'POST', body: JSON.stringify({ ids: [id], storeId: storeId ?? undefined }),
@@ -745,12 +945,12 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
       setSelected((prev) => prev.filter((x) => x !== id));
       if (r.succeeded[0]) setMsg(`Sent to Pathao (${r.succeeded[0].consignmentId})`);
     } catch (e) { setErr((e as Error).message); }
-    finally { setBooking(false); }
+    finally { setBookingId(null); }
   };
 
   const bookSelected = async () => {
     if (!selected.length) return;
-    setBooking(true); setErr(''); setMsg('');
+    setBookingId('bulk'); setErr(''); setMsg('');
     try {
       const r = await api<{ succeeded: { id: string }[]; failed: { id: string; error: string }[]; drafts: Draft[] }>('/api/inbox-orders/pathao', {
         method: 'POST', body: JSON.stringify({ ids: selected, storeId: storeId ?? undefined }),
@@ -761,7 +961,7 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
       setMsg(`Sent ${r.succeeded.length} order${r.succeeded.length === 1 ? '' : 's'} to Pathao`
         + (r.failed.length ? ` · ${r.failed.length} failed (${r.failed[0].error})` : ''));
     } catch (e) { setErr((e as Error).message); }
-    finally { setBooking(false); }
+    finally { setBookingId(null); }
   };
 
   const q = query.trim().toLowerCase();
@@ -795,7 +995,7 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
       <div className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 220, fontSize: '0.82rem', color: C.muted }}>
-            All confirmed Facebook &amp; Instagram orders (separate from WooCommerce). Stock was deducted on confirmation; send parcels to Pathao below.
+            All confirmed Facebook &amp; Instagram orders (separate from WooCommerce). Stock was deducted on confirmation.
           </div>
           <button type="button" onClick={refreshPathao} disabled={refreshing || loading} style={btn('#fff', C.blue, C.line)}>
             {refreshing ? <Loader2 size={14} className="spin" /> : <Truck size={14} />} Refresh Pathao statuses
@@ -805,7 +1005,7 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: '0.8rem' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: '0.78rem' }}>
           <span style={{ padding: '4px 10px', borderRadius: 8, background: '#f8fafc', border: `1px solid ${C.line}` }}><b>{stats.total}</b> confirmed</span>
           <span style={{ padding: '4px 10px', borderRadius: 8, background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412' }}><b>{stats.ready}</b> ready for Pathao</span>
           <span style={{ padding: '4px 10px', borderRadius: 8, background: '#eef4ff', border: '1px solid #bfdbfe', color: '#1d4ed8' }}><b>{stats.booked}</b> in Pathao</span>
@@ -814,7 +1014,7 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative', flex: 1, minWidth: 200, maxWidth: 320 }}>
+          <div style={{ position: 'relative', flex: 1, minWidth: 200, maxWidth: 300 }}>
             <Search size={14} color="#9ca3af" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search order #, name, phone, Pathao ID…"
               style={{ ...input, paddingLeft: 30, paddingRight: query ? 26 : 10 }} />
@@ -828,10 +1028,10 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
             {([
               ['all', `All (${list.length})`],
-              ['ready', `Ready for Pathao (${stats.ready})`],
+              ['ready', `Ready (${stats.ready})`],
               ['booked', `In Pathao (${stats.booked})`],
               ['exchange', 'Exchange'],
-              ['new', 'New orders'],
+              ['new', 'New'],
             ] as const).map(([k, t]) => (
               <button key={k} type="button" onClick={() => setFilter(k)}
                 style={{ ...btn(filter === k ? '#eef4ff' : '#fff', filter === k ? C.blue : C.muted, filter === k ? '#bfdbfe' : C.line), padding: '5px 10px', fontSize: '0.76rem', fontWeight: filter === k ? 700 : 500 }}>
@@ -839,74 +1039,42 @@ function ConfirmedOrdersPanel({ stores, storeId, onStoreChange, onJumpDay }: {
               </button>
             ))}
           </div>
-        </div>
-
-        {(readyShownIds.length > 0 || stores.length > 1) && (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', paddingTop: 6, borderTop: `1px solid ${C.line}` }}>
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             {stores.length > 1 && (
-              <select value={storeId ?? ''} onChange={(e) => onStoreChange(Number(e.target.value))} style={{ ...input, width: 'auto' }}>
+              <select value={storeId ?? ''} onChange={(e) => onStoreChange(Number(e.target.value))} style={{ ...input, width: 'auto', padding: '6px 10px', fontSize: '0.78rem' }}>
                 {stores.map((s) => <option key={s.storeId} value={s.storeId}>{s.storeName}{s.isDefaultStore ? ' (default)' : ''}</option>)}
               </select>
             )}
             {readyShownIds.length > 0 && (
-              <>
-                <button type="button" onClick={() => setSelected(selected.length === readyShownIds.length ? [] : readyShownIds)}
-                  style={btn('#fff', C.ink, C.line)}>
-                  {selected.length === readyShownIds.length ? 'Clear selection' : `Select ready (${readyShownIds.length})`}
-                </button>
-                <button type="button" onClick={bookSelected} disabled={!selected.length || booking}
-                  style={btn(selected.length ? '#e11d48' : '#fda4af')}>
-                  {booking ? <Loader2 size={14} className="spin" /> : <Truck size={14} />}
-                  Send to Pathao{selected.length ? ` (${selected.length})` : ''}
-                </button>
-              </>
+              <button type="button" onClick={bookSelected} disabled={!selected.length || !!bookingId}
+                style={btn(selected.length ? '#e11d48' : '#fda4af')}>
+                {bookingId === 'bulk' ? <Loader2 size={14} className="spin" /> : <Truck size={14} />}
+                Send to Pathao{selected.length ? ` (${selected.length})` : ''}
+              </button>
             )}
           </div>
-        )}
+        </div>
         {msg && <div style={{ fontSize: '0.82rem', color: C.green, fontWeight: 600 }}>{msg}</div>}
         {err && <div style={{ fontSize: '0.82rem', color: C.red, fontWeight: 600 }}>{err}</div>}
       </div>
 
-      {loading && !orders && <div style={{ padding: 30, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}><Loader2 size={18} className="spin" /> Loading confirmed orders…</div>}
-      {shown.map((d) => {
-        const cod = draftCod(d);
-        const canBook = !d.pathao_consignment_id;
-        return (
-          <div key={d.id} style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 10, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            {canBook && (
-              <input type="checkbox" checked={selected.includes(d.id)}
-                onChange={() => setSelected((prev) => prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id])}
-                aria-label="Select order for Pathao" style={{ width: 16, height: 16, cursor: 'pointer' }} />
-            )}
-            <div style={{ flex: 1, minWidth: 230 }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <strong style={{ fontSize: '0.9rem', color: C.ink }}>{d.name || d.fb_name || 'Customer'}</strong>
-                <span style={{ fontSize: '0.8rem', color: C.muted }}>· {d.phone}</span>
-                {d.order_number && <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: '#334155' }}>{d.order_number}</span>}
-                {d.order_type === 'exchange' && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>Exchange</span>}
-                <button type="button" onClick={() => onJumpDay(d.order_date)}
-                  style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', color: C.blue, fontSize: '0.72rem', fontWeight: 600, fontFamily: 'inherit' }}>
-                  {dayLabel(d.order_date)}
-                </button>
-              </div>
-              <div style={{ fontSize: '0.78rem', color: C.muted, marginTop: 2 }}>
-                <b>{money(cod)}</b> · {(d.items ?? []).map((i) => `${i.product}${i.qty > 1 ? ` ×${i.qty}` : ''}`).filter(Boolean).join(', ')}
-                {d.address ? ` · ${d.address}` : ''}
-              </div>
-            </div>
-            {d.pathao_consignment_id ? (
-              <span style={{ fontSize: '0.76rem', fontWeight: 700, padding: '5px 10px', borderRadius: 8, background: '#eef4ff', color: C.blue, border: '1px solid #bfdbfe', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                <Truck size={13} /> {d.pathao_status || 'Booked'} · {d.pathao_consignment_id}
-              </span>
-            ) : (
-              <button type="button" onClick={() => bookOne(d.id)} disabled={booking} style={btn('#e11d48')}>
-                <Truck size={13} /> Send to Pathao
-              </button>
-            )}
-          </div>
-        );
-      })}
-      {orders && !shown.length && <div className="panel" style={{ padding: 24, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>No confirmed inbox orders match.</div>}
+      {loading && !orders ? (
+        <div style={{ padding: 30, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}><Loader2 size={18} className="spin" /> Loading confirmed orders…</div>
+      ) : shown.length ? (
+        <ConfirmedOrdersTable
+          orders={shown}
+          catalog={catalog}
+          selected={selected}
+          onToggle={(id) => setSelected((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])}
+          onToggleAll={setSelected}
+          onBookOne={bookOne}
+          busyId={bookingId}
+          showDate
+          onJumpDay={onJumpDay}
+        />
+      ) : (
+        <div className="panel" style={{ padding: 24, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>No confirmed inbox orders match.</div>
+      )}
     </div>
   );
 }
@@ -924,7 +1092,7 @@ export function InboxOrdersView() {
   const [mode, setMode] = useState<'days' | 'confirmed' | 'chats'>('days');
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
-  const [bookingBulk, setBookingBulk] = useState(false);
+  const [bookingId, setBookingId] = useState<string | null>(null);
   const [stores, setStores] = useState<PathaoStore[]>([]);
   const [storeId, setStoreId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -961,23 +1129,23 @@ export function InboxOrdersView() {
   }, [loadSummary]);
   useEffect(() => { if (date) { setMessage(''); setSelectedIds([]); loadDay(date); } }, [date, loadDay]);
 
-  const bulkSendPathao = async () => {
-    if (!selectedIds.length) return;
-    setBookingBulk(true); setError(''); setMessage('');
+  const sendToPathao = async (ids: string[], tag: string) => {
+    if (!ids.length) return;
+    setBookingId(tag); setError(''); setMessage('');
     try {
       const r = await api<{ succeeded: { id: string }[]; failed: { id: string; error: string }[]; drafts: Draft[] }>(
         '/api/inbox-orders/pathao',
-        { method: 'POST', body: JSON.stringify({ ids: selectedIds, storeId: storeId ?? undefined }) },
+        { method: 'POST', body: JSON.stringify({ ids, storeId: storeId ?? undefined }) },
       );
       const updated = new Map(r.drafts.map((d) => [d.id, d]));
       setDrafts((list) => list?.map((x) => updated.get(x.id) ?? x) ?? null);
-      setSelectedIds([]);
+      setSelectedIds((prev) => prev.filter((id) => !updated.has(id)));
       setMessage(`Sent ${r.succeeded.length} order${r.succeeded.length === 1 ? '' : 's'} to Pathao`
         + (r.failed.length ? ` · ${r.failed.length} failed (${r.failed[0].error})` : ''));
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBookingBulk(false);
+      setBookingId(null);
     }
   };
 
@@ -1025,6 +1193,7 @@ export function InboxOrdersView() {
         .ibx-line { display: grid; grid-template-columns: minmax(0, 1fr) 150px 58px 70px 28px; gap: 6px; align-items: start; }
         .ibx-days { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
         .ibx-chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+        .ibx-mobile-cards { display: none; }
         .spin { animation: ibx-spin 1s linear infinite; }
         @keyframes ibx-spin { to { transform: rotate(360deg); } }
         @media (max-width: 900px) {
@@ -1033,55 +1202,59 @@ export function InboxOrdersView() {
           .ibx-line { grid-template-columns: minmax(0, 1fr) 110px 52px; }
           .ibx-line > :nth-child(4) { grid-column: 1 / 3; text-align: left !important; }
         }
+        @media (max-width: 760px) {
+          .ibx-mobile-cards { display: block; }
+          .ibx-desktop-table { display: none; }
+        }
         @media (max-width: 520px) { .ibx-two { grid-template-columns: minmax(0, 1fr); } }
       `}</style>
 
-      <div className="panel" style={{ padding: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 240 }}>
-            <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Inbox orders</h2>
-            <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: C.muted }}>
-              Separate from WooCommerce so website orders &amp; ad ROAS stay clean. Confirming deducts WooCommerce stock and lets you send orders straight to Pathao.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input type="date" value={date} max={today ? shiftDay(today, 30) : undefined} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ ...input, width: 'auto' }} />
-            <button type="button" onClick={scan} disabled={scanning || !date} style={btn(C.blue)}>
-              {scanning ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} {scanning ? 'Reading chats…' : 'Read inbox'}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 8, padding: 4, border: `1px solid ${C.line}`, width: 'fit-content', maxWidth: '100%', overflowX: 'auto' }}>
+          {([['days', 'Orders by date'], ['confirmed', 'Confirmed orders'], ['chats', 'All chats']] as const).map(([k, t]) => (
+            <button key={k} type="button" onClick={() => setMode(k)}
+              style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: '0.83rem', fontFamily: 'inherit', whiteSpace: 'nowrap',
+                fontWeight: mode === k ? 700 : 500, background: mode === k ? '#5b21b6' : 'transparent', color: mode === k ? '#fff' : '#6b7280' }}>
+              {t}
             </button>
-          </div>
+          ))}
         </div>
+        <span style={{ fontSize: '0.78rem', color: C.muted }}>
+          Separate from WooCommerce · deducts WooCommerce stock on confirm
+        </span>
+      </div>
 
-        <div className="ibx-days" style={{ marginTop: 12 }}>
-          {strip.map((d) => {
-            const s = summary[d];
-            const active = d === date;
-            return (
-              <button key={d} type="button" onClick={() => setDate(d)}
-                style={{ flex: '0 0 auto', padding: '6px 10px', borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
-                  border: `1px solid ${active ? C.blue : C.line}`, background: active ? '#eef4ff' : '#fff' }}>
-                <div style={{ fontSize: '0.76rem', fontWeight: 700, color: active ? C.blue : C.ink }}>{d === today ? 'Today' : dayLabel(d)}</div>
-                <div style={{ fontSize: '0.68rem', color: C.muted, whiteSpace: 'nowrap' }}>
-                  {s ? <>{s.pending > 0 && <span style={{ color: C.amber, fontWeight: 700 }}>{s.pending} waiting</span>}{s.pending > 0 && s.confirmed > 0 ? ' · ' : ''}{s.confirmed > 0 && <span style={{ color: C.green }}>{s.confirmed} confirmed</span>}{!s.pending && !s.confirmed ? `${s.skipped} skipped` : ''}</> : 'not read'}
-                </div>
+      {mode === 'days' && (
+        <div className="panel" style={{ padding: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div className="ibx-days" style={{ flex: 1, minWidth: 260 }}>
+              {strip.map((d) => {
+                const s = summary[d];
+                const active = d === date;
+                return (
+                  <button key={d} type="button" onClick={() => setDate(d)}
+                    style={{ flex: '0 0 auto', padding: '6px 10px', borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
+                      border: `1px solid ${active ? C.blue : C.line}`, background: active ? '#eef4ff' : '#fff' }}>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: active ? C.blue : C.ink }}>{d === today ? 'Today' : dayLabel(d)}</div>
+                    <div style={{ fontSize: '0.68rem', color: C.muted, whiteSpace: 'nowrap' }}>
+                      {s ? <>{s.pending > 0 && <span style={{ color: C.amber, fontWeight: 700 }}>{s.pending} waiting</span>}{s.pending > 0 && s.confirmed > 0 ? ' · ' : ''}{s.confirmed > 0 && <span style={{ color: C.green }}>{s.confirmed} confirmed</span>}{!s.pending && !s.confirmed ? `${s.skipped} skipped` : ''}</> : 'not read'}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input type="date" value={date} max={today ? shiftDay(today, 30) : undefined} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ ...input, width: 'auto', padding: '6px 9px' }} />
+              <button type="button" onClick={scan} disabled={scanning || !date} style={btn(C.blue)}>
+                {scanning ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} {scanning ? 'Reading chats…' : 'Read inbox'}
               </button>
-            );
-          })}
+            </div>
+          </div>
+          {scanning && <p style={{ margin: '8px 0 0', fontSize: '0.8rem', color: C.muted }}>Reading every chat from the 6 days up to {dayLabel(date)} — this takes up to a minute.</p>}
+          {message && <p style={{ margin: '8px 0 0', fontSize: '0.82rem', color: C.green, fontWeight: 600 }}>{message}</p>}
+          {error && <p style={{ margin: '8px 0 0', fontSize: '0.82rem', color: C.red, fontWeight: 600 }}>{error}</p>}
         </div>
-        {scanning && <p style={{ margin: '10px 0 0', fontSize: '0.8rem', color: C.muted }}>Reading every chat from the 6 days up to {dayLabel(date)} — this takes up to a minute.</p>}
-        {message && <p style={{ margin: '10px 0 0', fontSize: '0.82rem', color: C.green, fontWeight: 600 }}>{message}</p>}
-        {error && <p style={{ margin: '10px 0 0', fontSize: '0.82rem', color: C.red, fontWeight: 600 }}>{error}</p>}
-      </div>
-
-      <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 8, padding: 4, border: `1px solid ${C.line}`, width: 'fit-content', maxWidth: '100%', overflowX: 'auto' }}>
-        {([['days', 'Orders by date'], ['confirmed', 'Confirmed orders'], ['chats', 'All chats']] as const).map(([k, t]) => (
-          <button key={k} type="button" onClick={() => setMode(k)}
-            style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: '0.83rem', fontFamily: 'inherit', whiteSpace: 'nowrap',
-              fontWeight: mode === k ? 700 : 500, background: mode === k ? '#5b21b6' : 'transparent', color: mode === k ? '#fff' : '#6b7280' }}>
-            {t}
-          </button>
-        ))}
-      </div>
+      )}
 
       {mode === 'chats' ? (
         <ChatsPanel
@@ -1097,44 +1270,64 @@ export function InboxOrdersView() {
           onJumpDay={(d) => { setDate(d); setMode('days'); }}
         />
       ) : (<>
-      <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 8, padding: 4, border: `1px solid ${C.line}`, width: 'fit-content', maxWidth: '100%', overflowX: 'auto' }}>
-        {([['pending', 'Waiting'], ['confirmed', 'Confirmed'], ['skipped', 'Skipped']] as const).map(([k, t]) => (
-          <button key={k} type="button" onClick={() => setTab(k)}
-            style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: '0.83rem', fontFamily: 'inherit', whiteSpace: 'nowrap',
-              fontWeight: tab === k ? 700 : 500, background: tab === k ? C.blue : 'transparent', color: tab === k ? '#fff' : '#6b7280' }}>
-            {t} ({counts[k]})
-          </button>
-        ))}
-      </div>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 8, padding: 4, border: `1px solid ${C.line}`, width: 'fit-content', maxWidth: '100%', overflowX: 'auto' }}>
+          {([['pending', 'Waiting'], ['confirmed', 'Confirmed'], ['skipped', 'Skipped']] as const).map(([k, t]) => (
+            <button key={k} type="button" onClick={() => setTab(k)}
+              style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: '0.83rem', fontFamily: 'inherit', whiteSpace: 'nowrap',
+                fontWeight: tab === k ? 700 : 500, background: tab === k ? C.blue : 'transparent', color: tab === k ? '#fff' : '#6b7280' }}>
+              {t} ({counts[k]})
+            </button>
+          ))}
+        </div>
 
-      {tab === 'confirmed' && shown.length > 0 && (() => {
-        const readyIds = shown.filter((d) => !d.pathao_consignment_id).map((d) => d.id);
-        return (readyIds.length > 0 || stores.length > 1) ? (
-          <div className="panel" style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            {stores.length > 1 && (
-              <select value={storeId ?? ''} onChange={(e) => setStoreId(Number(e.target.value))} style={{ ...input, width: 'auto' }}>
-                {stores.map((s) => <option key={s.storeId} value={s.storeId}>{s.storeName}{s.isDefaultStore ? ' (default)' : ''}</option>)}
-              </select>
-            )}
-            {readyIds.length > 0 && (
-              <>
-                <button type="button" onClick={() => setSelectedIds(selectedIds.length === readyIds.length ? [] : readyIds)}
-                  style={btn('#fff', C.ink, C.line)}>
-                  {selectedIds.length === readyIds.length ? 'Clear selection' : `Select ready (${readyIds.length})`}
-                </button>
-                <button type="button" onClick={bulkSendPathao} disabled={!selectedIds.length || bookingBulk}
-                  style={btn(selectedIds.length ? '#e11d48' : '#fda4af')}>
-                  {bookingBulk ? <Loader2 size={14} className="spin" /> : <Truck size={14} />}
-                  Send to Pathao{selectedIds.length ? ` (${selectedIds.length})` : ''}
-                </button>
-              </>
-            )}
-          </div>
-        ) : null;
-      })()}
+        {tab === 'confirmed' && shown.length > 0 && (() => {
+          const readyIds = shown.filter((d) => !d.pathao_consignment_id).map((d) => d.id);
+          return (readyIds.length > 0 || stores.length > 1) ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {stores.length > 1 && (
+                <select value={storeId ?? ''} onChange={(e) => setStoreId(Number(e.target.value))} style={{ ...input, width: 'auto', padding: '6px 10px', fontSize: '0.8rem' }}>
+                  {stores.map((s) => <option key={s.storeId} value={s.storeId}>{s.storeName}{s.isDefaultStore ? ' (default)' : ''}</option>)}
+                </select>
+              )}
+              {readyIds.length > 0 && (
+                <>
+                  <button type="button" onClick={() => setSelectedIds(selectedIds.length === readyIds.length ? [] : readyIds)}
+                    style={{ ...btn('#fff', C.ink, C.line), padding: '6px 12px' }}>
+                    {selectedIds.length === readyIds.length ? 'Clear selection' : `Select ready (${readyIds.length})`}
+                  </button>
+                  <button type="button" onClick={() => sendToPathao(selectedIds, 'bulk')} disabled={!selectedIds.length || !!bookingId}
+                    style={{ ...btn(selectedIds.length ? '#e11d48' : '#fda4af'), padding: '6px 14px' }}>
+                    {bookingId === 'bulk' ? <Loader2 size={14} className="spin" /> : <Truck size={14} />}
+                    Send to Pathao{selectedIds.length ? ` (${selectedIds.length})` : ''}
+                  </button>
+                </>
+              )}
+            </div>
+          ) : null;
+        })()}
+      </div>
 
       {loading && !drafts ? (
         <div style={{ padding: 30, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}><Loader2 size={18} className="spin" /> Loading…</div>
+      ) : tab === 'confirmed' ? (
+        shown.length ? (
+          <ConfirmedOrdersTable
+            orders={shown}
+            catalog={catalog}
+            selected={selectedIds}
+            onToggle={(id) => setSelectedIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])}
+            onToggleAll={setSelectedIds}
+            onBookOne={(id) => sendToPathao([id], id)}
+            busyId={bookingId}
+          />
+        ) : (
+          <div className="panel" style={{ padding: 28, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>
+            {drafts && drafts.length === 0
+              ? <>No inbox orders saved for {date ? dayLabel(date) : 'this day'} yet. Press <b>Read inbox</b> to read the chats.</>
+              : 'No confirmed orders for this day.'}
+          </div>
+        )
       ) : shown.length ? (
         shown.map((d) => (
           <DraftCard key={`${d.id}:${d.updated_at}`} draft={d} catalog={catalog} wooAdmin={wooAdmin} today={today}
@@ -1147,7 +1340,7 @@ export function InboxOrdersView() {
         <div className="panel" style={{ padding: 28, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>
           {drafts && drafts.length === 0
             ? <>No inbox orders saved for {date ? dayLabel(date) : 'this day'} yet. Press <b>Read inbox</b> to read the chats.</>
-            : tab === 'pending' ? 'Nothing waiting — every order for this day is confirmed or skipped.' : `No ${tab} orders for this day.`}
+            : tab === 'pending' ? 'Nothing waiting — every order for this day is confirmed or skipped.' : 'No skipped orders for this day.'}
         </div>
       )}
       </>)}

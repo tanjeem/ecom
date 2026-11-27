@@ -22,7 +22,7 @@ export type CommerceOrder = {
   notes: string;
   dateCreated?: string;
   /** Per-product lines, when the WooCommerce response included them */
-  lineItems?: { name: string; quantity: number; total: number }[];
+  lineItems?: { name: string; quantity: number; total: number; size?: string; image?: string | null }[];
 };
 
 export type InboxOrderLineItem = {

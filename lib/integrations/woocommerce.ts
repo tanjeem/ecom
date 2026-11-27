@@ -28,7 +28,13 @@ type WooOrder = {
     address_1?: string;
     city?: string;
   };
-  line_items?: Array<{ name: string; quantity?: number; total?: string }>;
+  line_items?: Array<{
+    name: string;
+    quantity?: number;
+    total?: string;
+    image?: { src?: string } | null;
+    meta_data?: Array<{ key?: string; display_key?: string; value?: unknown; display_value?: unknown }>;
+  }>;
   fee_lines?: Array<{ name: string }>;
   meta_data?: WooMeta[];
 };
@@ -170,11 +176,22 @@ export function normalizeWooOrder(order: WooOrder): CommerceOrder {
     margin: "Pending",
     notes: order.customer_note || "Synced from WooCommerce.",
     dateCreated: order.date_created || "",
-    lineItems: lineItems.map((item) => ({
-      name: item.name,
-      quantity: Number(item.quantity) || 0,
-      total: Number(item.total) || 0,
-    })),
+    lineItems: lineItems.map((item) => {
+      const sizeMeta = item.meta_data?.find((m) => /^(pa_)?size$/i.test(String(m.key ?? m.display_key ?? '')));
+      const metaVal = sizeMeta ? String(sizeMeta.display_value ?? sizeMeta.value ?? '').trim() : '';
+      const suffixMatch = item.name.match(/\s+-\s+([A-Za-z0-9]{1,5})$/);
+      const size = metaVal || suffixMatch?.[1] || undefined;
+      const cleanName = suffixMatch && size && suffixMatch[1].toUpperCase() === size.toUpperCase()
+        ? item.name.slice(0, suffixMatch.index).trim()
+        : item.name;
+      return {
+        name: cleanName,
+        quantity: Number(item.quantity) || 0,
+        total: Number(item.total) || 0,
+        size: size ? size.toUpperCase() : undefined,
+        image: item.image?.src || null,
+      };
+    }),
   };
 }
 

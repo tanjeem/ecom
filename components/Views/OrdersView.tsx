@@ -141,7 +141,29 @@ function OrderDetailPanel({
               {[order.address, order.city].filter(Boolean).join(', ')}
             </span>
           } />
-          <DetailRow label="Items" value={order.items} />
+          <DetailRow label="Items" value={
+            order.lineItems?.length ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                {order.lineItems.map((li, i) => (
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 8, borderRadius: 8, border: '1px solid #eef1f5', background: '#fafbfc' }}>
+                    {li.image ? (
+                      <img src={li.image} alt={li.name} style={{ width: 42, height: 42, objectFit: 'cover', borderRadius: 6, border: '1px solid #e2e8f0', flexShrink: 0 }} />
+                    ) : (
+                      <div style={{ width: 42, height: 42, borderRadius: 6, background: '#eef1f5', flexShrink: 0 }} />
+                    )}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '0.84rem', fontWeight: 600, color: '#111827' }}>{li.name}</div>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 3 }}>
+                        {li.size && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#e2e8f0', color: '#334155' }}>Size {li.size}</span>}
+                        <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#dbeafe', color: '#1d4ed8' }}>Qty {li.quantity}</span>
+                      </div>
+                    </div>
+                    {li.total > 0 && <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#111827' }}>৳{li.total.toLocaleString()}</div>}
+                  </div>
+                ))}
+              </div>
+            ) : order.items
+          } />
           <DetailRow label="Payment" value={order.payment} />
 
           {/* Financials */}
