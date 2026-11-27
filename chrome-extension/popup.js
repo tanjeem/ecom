@@ -33,6 +33,10 @@ function renderResult(data, errorMsg) {
     box.textContent = errorMsg;
     return;
   }
+  if (!data) {
+    box.classList.add('hidden');
+    return;
+  }
   const matched = data.matched?.length || 0;
   const skipped = data.skipped?.length || 0;
   const unmatched = data.unmatched || [];
@@ -65,7 +69,6 @@ async function runSync(date, chats) {
   btnList.disabled = true;
   btnChips.disabled = true;
   renderResult(null, null);
-  $('result-box').classList.add('hidden');
 
   try {
     const res = await chrome.runtime.sendMessage({ type: 'SYNC_CHATS', date, chats });
