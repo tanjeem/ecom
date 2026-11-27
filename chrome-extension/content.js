@@ -156,36 +156,152 @@
     return null;
   }
 
-  // ── Non-intrusive toast notification inside Business Suite ────────────────
+  // ── Floating status pill & toast inside Business Suite ────────────────────
 
+  let pillEl = null;
   let toastTimer = null;
-  function showToast(text, kind = 'ok') {
-    let el = document.getElementById('threadops-sync-toast');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'threadops-sync-toast';
-      Object.assign(el.style, {
-        position: 'fixed',
-        right: '20px',
-        bottom: '20px',
-        zIndex: '2147483647',
-        padding: '10px 14px',
-        borderRadius: '10px',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontWeight: '600',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.18)',
-        transition: 'opacity 0.2s ease',
-        maxWidth: '340px',
-      });
-      document.body.appendChild(el);
-    }
+  let syncingNow = false;
+
+  function ensurePill() {
+    if (!location.pathname.includes('/latest/inbox')) return null;
+    if (pillEl && document.body.contains(pillEl)) return pillEl;
+    pillEl = document.createElement('button');
+    pillEl.id = 'threadops-sync-pill';
+    pillEl.type = 'button';
+    Object.assign(pillEl.style, {
+      position: 'fixed',
+      right: '20px',
+      bottom: '20px',
+      zIndex: '2147483647',
+      padding: '9px 14px',
+      borderRadius: '999px',
+      border: '1px solid rgba(255,255,255,0.2)',
+      background: '#5b21b6',
+      color: '#fff',
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: '12.5px',
+      fontWeight: '700',
+      boxShadow: '0 8px 24px rgba(0,0,0,0.2)',
+      cursor: 'pointer',
+      maxWidth: '380px',
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    });
+    pillEl.textContent = 'ThreadOps · Sync labels';
+    pillEl.addEventListener('click', () => {
+      syncVisibleNow({ manual: true });
+    });
+    document.body.appendChild(pillEl);
+    return pillEl;
+  }
+
+  function setPill(text, kind = 'idle') {
+    const el = ensurePill();
+    if (!el) return;
     el.textContent = text;
-    el.style.background = kind === 'err' ? '#991b1b' : '#5b21b6';
-    el.style.color = '#fff';
-    el.style.opacity = '1';
+    el.style.background = kind === 'err' ? '#991b1b' : kind === 'ok' ? '#166534' : '#5b21b6';
+  }
+
+  function showToast(text, kind = 'ok') {
+    setPill(text, kind);
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { if (el) el.style.opacity = '0'; }, 3800);
+    toastTimer = setTimeout(() => { updateIdlePill(); }, 4500);
+  }
+
+  function updateIdlePill() {
+    if (syncingNow || !location.pathname.includes('/latest/inbox')) return;
+    const filter = readActiveFilter();
+    const rows = readVisibleRows();
+    const chipped = rows.filter((r) => r.labelDates.length);
+    if (filter) {
+      setPill(`ThreadOps · Sync ${filter.label} (${rows.length})`);
+    } else if (chipped.length) {
+      setPill(`ThreadOps · Sync ${chipped.length} dated chat${chipped.length === 1 ? '' : 's'}`);
+    } else {
+      setPill(`ThreadOps · ${rows.length} chats`);
+    }
+  }
+
+  // ── Sync engine (auto-sync visible list/chips + live open-chat label) ─────
+
+  const syncedRowKeys = new Set();
+
+  function sendSync(date, chats) {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage({ type: 'SYNC_CHATS', date, chats }, (res) => {
+        if (chrome.runtime.lastError) {
+          resolve({ ok: false, error: chrome.runtime.lastError.message });
+          return;
+        }
+        resolve(res || { ok: false, error: 'No response' });
+      });
+    });
+  }
+
+  async function syncVisibleNow({ manual = false } = {}) {
+    if (!location.pathname.includes('/latest/inbox') || syncingNow) return;
+    if (!manual) {
+      const { autoSync } = await chrome.storage.sync.get(['autoSync']);
+      if (autoSync === false) return;
+    }
+
+    const filter = readActiveFilter();
+    const rows = readVisibleRows();
+    if (!rows.length) {
+      if (manual) showToast('No chats visible in Business Suite', 'err');
+      return;
+    }
+
+    // Build payload: if a date filter is active, every row belongs to that date;
+    // otherwise sync rows that visibly display a date label chip.
+    const candidates = [];
+    for (const r of rows) {
+      const targetDate = filter?.date || r.labelDates.at(-1)?.date || null;
+      if (!targetDate) continue;
+      const key = `${r.platform}|${r.name}|${r.time || ''}|${targetDate}`;
+      if (!manual && syncedRowKeys.has(key)) continue;
+      candidates.push({
+        key,
+        payload: {
+          platform: r.platform,
+          name: r.name,
+          snippet: r.snippet,
+          time: r.time,
+          threadId: r.threadId,
+          date: targetDate,
+        },
+      });
+    }
+
+    if (!candidates.length) {
+      if (manual) {
+        showToast(filter ? `All ${rows.length} chats already synced ✓` : 'No date labels visible — filter by a date label (e.g. Nov 28)', filter ? 'ok' : 'err');
+      }
+      return;
+    }
+
+    syncingNow = true;
+    setPill(`ThreadOps · Syncing ${candidates.length}…`);
+    try {
+      const res = await sendSync(filter?.date || null, candidates.map((c) => c.payload));
+      if (!res?.ok) {
+        showToast(`ThreadOps: ${res?.error || 'Check extension settings'}`, 'err');
+        return;
+      }
+      for (const c of candidates) syncedRowKeys.add(c.key);
+      const d = res.data || {};
+      const added = d.matched?.length || 0;
+      const kept = d.skipped?.length || 0;
+      const miss = d.unmatched?.length || 0;
+      const parts = [];
+      if (added) parts.push(`${added} synced`);
+      if (kept) parts.push(`${kept} up to date`);
+      if (miss) parts.push(`${miss} unmatched`);
+      showToast(`ThreadOps: ${parts.join(' · ') || 'Done'} ✓`, miss && !added && !kept ? 'err' : 'ok');
+    } finally {
+      syncingNow = false;
+    }
   }
 
   // ── Live auto-sync when a date label is added to the open chat ────────────
@@ -195,6 +311,7 @@
   let settleTimer = null;
   let knownLabels = new Set();
   let mutateTimer = null;
+  let listSyncTimer = null;
 
   async function syncSingleLabel(open, label, date) {
     const { autoSync } = await chrome.storage.sync.get(['autoSync']);
@@ -215,23 +332,26 @@
     };
     if (!payload.name) return;
 
-    chrome.runtime.sendMessage({ type: 'SYNC_CHATS', date, chats: [payload] }, (res) => {
-      if (chrome.runtime.lastError) return;
-      if (!res?.ok) {
-        showToast(`ThreadOps: ${res?.error || 'Could not sync'}`, 'err');
-        return;
-      }
-      const d = res.data;
-      if (d?.matched?.length) {
-        showToast(`Synced ${open.name} → ${label} on ThreadOps ✓`);
-      } else if (d?.unmatched?.length) {
-        showToast(`ThreadOps couldn't match ${open.name} (${d.unmatched[0].reason})`, 'err');
-      }
-    });
+    setPill(`ThreadOps · Syncing ${open.name}…`);
+    const res = await sendSync(date, [payload]);
+    if (!res?.ok) {
+      showToast(`ThreadOps: ${res?.error || 'Could not sync'}`, 'err');
+      return;
+    }
+    const d = res.data || {};
+    if (d.matched?.length || d.skipped?.length) {
+      syncedRowKeys.add(`${payload.platform}|${payload.name}|${payload.time || ''}|${date}`);
+      showToast(`Synced ${open.name} → ${label} ✓`);
+    } else if (d.unmatched?.length) {
+      showToast(`Couldn't match ${open.name} (${d.unmatched[0].reason})`, 'err');
+    }
   }
 
   function checkLabelChanges() {
     if (!location.pathname.includes('/latest/inbox')) return;
+    ensurePill();
+    updateIdlePill();
+
     const open = readOpenChat();
     const key = `${open.threadId || ''}|${open.name}`;
 
@@ -245,29 +365,32 @@
         knownLabels = new Set(current.labels);
         settledThreadKey = `${current.threadId || ''}|${current.name}`;
       }, 700);
-      return;
-    }
-
-    if (settledThreadKey !== key) {
+    } else if (settledThreadKey !== key) {
       for (const l of open.labels) knownLabels.add(l);
-      return;
-    }
-
-    for (const l of open.labels) {
-      if (knownLabels.has(l)) continue;
-      knownLabels.add(l);
-      const date = parseLabelDate(l);
-      if (date && open.name) {
-        syncSingleLabel(open, l, date);
+    } else {
+      for (const l of open.labels) {
+        if (knownLabels.has(l)) continue;
+        knownLabels.add(l);
+        const date = parseLabelDate(l);
+        if (date && open.name) {
+          syncSingleLabel(open, l, date);
+        }
       }
     }
+
+    // Also auto-sync visible filtered / date-chipped rows (e.g. initial load, filter select, or scroll)
+    clearTimeout(listSyncTimer);
+    listSyncTimer = setTimeout(() => { syncVisibleNow({ manual: false }); }, 900);
   }
 
   const observer = new MutationObserver(() => {
     clearTimeout(mutateTimer);
-    mutateTimer = setTimeout(checkLabelChanges, 250);
+    mutateTimer = setTimeout(checkLabelChanges, 300);
   });
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label'] });
+
+  // Kick off once on initial page load
+  setTimeout(checkLabelChanges, 1200);
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === 'READ_STATE') {
