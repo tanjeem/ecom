@@ -93,6 +93,27 @@ export async function getWooOrdersInRange(after: string, before: string): Promis
   return all;
 }
 
+export type WooOrderByPhone = { id: number; status: string; total: string; date: string; phone: string };
+
+/** Orders created in [after, before) with their billing phone (last 11 digits), for duplicate checks. */
+export async function getWooOrdersWithPhones(after: string, before: string): Promise<WooOrderByPhone[]> {
+  type Row = { id: number; status: string; total: string; date_created: string; billing?: { phone?: string } };
+  const all: WooOrderByPhone[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const params = new URLSearchParams({
+      per_page: "100", page: String(page), status: "any",
+      after: `${after}T00:00:00`, before: `${before}T00:00:00`,
+      _fields: "id,status,total,date_created,billing",
+    });
+    const rows = await wooFetch<Row[]>(`/orders?${params}`);
+    for (const r of rows) {
+      all.push({ id: r.id, status: r.status, total: r.total, date: r.date_created, phone: (r.billing?.phone ?? "").replace(/\D/g, "").slice(-11) });
+    }
+    if (rows.length < 100) break;
+  }
+  return all;
+}
+
 function splitName(name: string) {
   const parts = name.trim().split(/\s+/);
   return {
@@ -359,7 +380,14 @@ function getMockOrders(): CommerceOrder[] {
   ];
 }
 
-export async function createInboxWooOrder(payload: InboxOrderInput) {
+export type InboxOrderExtras = {
+  email?: string;
+  /** Record delivery like a checkout order: a shipping line "Inside Dhaka" (80) / "Outside Dhaka" (130). */
+  shippingLine?: { title: string; total: number; methodId?: string; instanceId?: string };
+  meta?: { key: string; value: string }[];
+};
+
+export async function createInboxWooOrder(payload: InboxOrderInput, extras: InboxOrderExtras = {}) {
   const name    = String(payload.name    || "").trim();
   const phone   = String(payload.phone   || "").trim();
   const address = String(payload.address || "").trim();
@@ -404,10 +432,18 @@ export async function createInboxWooOrder(payload: InboxOrderInput) {
       payment_method_title: "Cash on delivery",
       set_paid: false,
       status: "processing",
-      billing:  { first_name: firstName, last_name: lastName, phone, address_1: address, city, country: "BD" },
+      billing:  { first_name: firstName, last_name: lastName, phone, address_1: address, city, country: "BD", ...(extras.email ? { email: extras.email } : {}) },
       shipping: { first_name: firstName, last_name: lastName, address_1: address, city, country: "BD" },
       line_items: lineItems,
       fee_lines:  feeLines,
+      ...(extras.shippingLine ? {
+        shipping_lines: [{
+          method_id: extras.shippingLine.methodId ?? "flat_rate",
+          ...(extras.shippingLine.instanceId ? { instance_id: extras.shippingLine.instanceId } : {}),
+          method_title: extras.shippingLine.title,
+          total: String(extras.shippingLine.total),
+        }],
+      } : {}),
       meta_data: [
         { key: "_threadops_source", value: "Inbox -> Woo" },
         { key: "customer_phone",   value: phone },
@@ -415,7 +451,8 @@ export async function createInboxWooOrder(payload: InboxOrderInput) {
         { key: "product_text",     value: productText },
         { key: "pathao_status",    value: "Ready" },
         { key: "pathao_payable",   value: String(codPayable) },
-        ...(deliveryCharge > 0 ? [{ key: "pathao_delivery_fee", value: String(deliveryCharge) }] : []),
+        ...(deliveryCharge > 0 && !extras.shippingLine ? [{ key: "pathao_delivery_fee", value: String(deliveryCharge) }] : []),
+        ...(extras.meta ?? []),
       ],
     }),
   });

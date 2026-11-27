@@ -11,12 +11,14 @@ import { ScaleOpsView } from '@/components/Views/ScaleOpsView';
 import { FinanceView } from '@/components/Views/FinanceView';
 import { DeliveriesView } from '@/components/Views/DeliveriesView';
 import { ProductsView } from '@/components/Views/ProductsView';
+import { InboxOrdersView } from '@/components/Views/InboxOrdersView';
 
-type ViewType = 'dashboard' | 'orders' | 'deliveries' | 'products' | 'inventory' | 'finance' | 'scale';
+type ViewType = 'dashboard' | 'orders' | 'inbox' | 'deliveries' | 'products' | 'inventory' | 'finance' | 'scale';
 
 const viewTitles: Record<ViewType, string> = {
   dashboard: 'Dashboard',
   orders: 'Orders',
+  inbox: 'Inbox Orders',
   products: 'Products',
   inventory: 'Inventory',
   deliveries: 'Deliveries',
@@ -27,6 +29,7 @@ const viewTitles: Record<ViewType, string> = {
 const viewComponents: Record<ViewType, React.ComponentType> = {
   dashboard: DashboardView,
   orders: OrdersView,
+  inbox: InboxOrdersView,
   deliveries: DeliveriesView,
   products: ProductsView,
   inventory: InventoryView,

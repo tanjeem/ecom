@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { LayoutDashboard, PackageCheck, Truck, Boxes, Shirt, Workflow, Coins, LogOut } from 'lucide-react';
+import { LayoutDashboard, PackageCheck, MessageCircle, Truck, Boxes, Shirt, Workflow, Coins, LogOut } from 'lucide-react';
 
 interface SidebarProps {
   activeView: string;
@@ -14,6 +14,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onNavigate }) => {
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'orders', label: 'Orders', icon: PackageCheck },
+    { id: 'inbox', label: 'Inbox Orders', icon: MessageCircle },
     { id: 'deliveries', label: 'Deliveries', icon: Truck },
     { id: 'products', label: 'Products', icon: Shirt },
     { id: 'inventory', label: 'Inventory', icon: Boxes },
