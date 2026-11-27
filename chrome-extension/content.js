@@ -2,6 +2,7 @@
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const MONTH_RE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
   const STANDARD_FILTERS = new Set(['unread', 'priority', 'ad replies', 'follow up']);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function pickYear(month, day) {
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
@@ -142,6 +143,71 @@
     return rows;
   }
 
+  function findListScroller() {
+    for (const abbr of document.querySelectorAll('abbr[data-utime]')) {
+      const row = abbr.closest('[role="presentation"]');
+      if (!row || !row.querySelector('img[alt="Instagram"], img[alt="Messenger"]')) continue;
+      let el = row.parentElement;
+      while (el && el !== document.body) {
+        if (el.scrollHeight > el.clientHeight + 20) {
+          const oy = getComputedStyle(el).overflowY;
+          if (oy === 'auto' || oy === 'scroll') return el;
+        }
+        el = el.parentElement;
+      }
+      break;
+    }
+    return null;
+  }
+
+  // Business Suite virtualizes its chat list (~12 rows in DOM at once).
+  // Sweeping the scroll container mounts all rows so none are missed.
+  async function collectAllRows({ maxSteps = 25, allowLazy = true } = {}) {
+    const bag = new Map();
+    const merge = (list) => {
+      for (const r of list) {
+        const key = `${r.platform}|${r.name}|${r.time || ''}`;
+        const prev = bag.get(key);
+        if (!prev || (!prev.threadId && r.threadId)) bag.set(key, r);
+      }
+    };
+
+    merge(readVisibleRows());
+    const scroller = findListScroller();
+    if (!scroller) return [...bag.values()];
+
+    const origTop = scroller.scrollTop;
+    const stepSize = Math.max(240, Math.floor(scroller.clientHeight * 0.65));
+
+    try {
+      scroller.scrollTop = 0;
+      await wait(140);
+      merge(readVisibleRows());
+
+      let pos = 0;
+      for (let i = 0; i < maxSteps; i++) {
+        const maxTop = scroller.scrollHeight - scroller.clientHeight;
+        if (pos >= maxTop) {
+          if (allowLazy) {
+            // Give Business Suite a moment in case hitting bottom loads more rows
+            const prevH = scroller.scrollHeight;
+            await wait(550);
+            merge(readVisibleRows());
+            if (scroller.scrollHeight > prevH + 20) continue;
+          }
+          break;
+        }
+        pos = Math.min(maxTop, pos + stepSize);
+        scroller.scrollTop = pos;
+        await wait(160);
+        merge(readVisibleRows());
+      }
+    } finally {
+      scroller.scrollTop = origTop;
+    }
+    return [...bag.values()];
+  }
+
   function readActiveFilter() {
     const bar = document.querySelector('[data-surface*="quick_filters"]');
     if (!bar) return null;
@@ -190,7 +256,7 @@
     });
     pillEl.textContent = 'ThreadOps · Sync labels';
     pillEl.addEventListener('click', () => {
-      syncVisibleNow({ manual: true });
+      syncVisibleNow({ manual: true, sweep: true });
     });
     document.body.appendChild(pillEl);
     return pillEl;
@@ -213,19 +279,22 @@
     if (syncingNow || !location.pathname.includes('/latest/inbox')) return;
     const filter = readActiveFilter();
     const rows = readVisibleRows();
+    const scroller = findListScroller();
+    const more = scroller && scroller.scrollHeight > scroller.clientHeight + 20 ? '+' : '';
     const chipped = rows.filter((r) => r.labelDates.length);
     if (filter) {
-      setPill(`ThreadOps · Sync ${filter.label} (${rows.length})`);
+      setPill(`ThreadOps · Sync ${filter.label} (${rows.length}${more})`);
     } else if (chipped.length) {
-      setPill(`ThreadOps · Sync ${chipped.length} dated chat${chipped.length === 1 ? '' : 's'}`);
+      setPill(`ThreadOps · Sync ${chipped.length}${more} dated chat${chipped.length === 1 ? '' : 's'}`);
     } else {
-      setPill(`ThreadOps · ${rows.length} chats`);
+      setPill(`ThreadOps · ${rows.length}${more} chats`);
     }
   }
 
   // ── Sync engine (auto-sync visible list/chips + live open-chat label) ─────
 
   const syncedRowKeys = new Set();
+  const sweptFilters = new Set();
 
   function sendSync(date, chats) {
     return new Promise((resolve) => {
@@ -239,55 +308,67 @@
     });
   }
 
-  async function syncVisibleNow({ manual = false } = {}) {
-    if (!location.pathname.includes('/latest/inbox') || syncingNow) return;
+  async function syncRows({ manual = false, sweep = false, overrideDate = null, mode = 'auto' } = {}) {
+    if (!location.pathname.includes('/latest/inbox') || syncingNow) {
+      return { ok: false, error: 'Already syncing' };
+    }
     if (!manual) {
       const { autoSync } = await chrome.storage.sync.get(['autoSync']);
-      if (autoSync === false) return;
+      if (autoSync === false) return { ok: true, data: { matched: [], skipped: [], unmatched: [] } };
     }
 
     const filter = readActiveFilter();
-    const rows = readVisibleRows();
-    if (!rows.length) {
-      if (manual) showToast('No chats visible in Business Suite', 'err');
-      return;
-    }
-
-    // Build payload: if a date filter is active, every row belongs to that date;
-    // otherwise sync rows that visibly display a date label chip.
-    const candidates = [];
-    for (const r of rows) {
-      const targetDate = filter?.date || r.labelDates.at(-1)?.date || null;
-      if (!targetDate) continue;
-      const key = `${r.platform}|${r.name}|${r.time || ''}|${targetDate}`;
-      if (!manual && syncedRowKeys.has(key)) continue;
-      candidates.push({
-        key,
-        payload: {
-          platform: r.platform,
-          name: r.name,
-          snippet: r.snippet,
-          time: r.time,
-          threadId: r.threadId,
-          date: targetDate,
-        },
-      });
-    }
-
-    if (!candidates.length) {
-      if (manual) {
-        showToast(filter ? `All ${rows.length} chats already synced ✓` : 'No date labels visible — filter by a date label (e.g. Nov 28)', filter ? 'ok' : 'err');
-      }
-      return;
-    }
+    const shouldSweep = sweep || (!!filter && !sweptFilters.has(filter.date));
+    if (filter) sweptFilters.add(filter.date);
 
     syncingNow = true;
-    setPill(`ThreadOps · Syncing ${candidates.length}…`);
+    if (shouldSweep) setPill('ThreadOps · Reading full list…');
     try {
-      const res = await sendSync(filter?.date || null, candidates.map((c) => c.payload));
+      const rows = shouldSweep
+        ? await collectAllRows({ maxSteps: manual ? 30 : 10, allowLazy: manual })
+        : readVisibleRows();
+
+      if (!rows.length) {
+        if (manual) showToast('No chats visible in Business Suite', 'err');
+        return { ok: false, error: 'No chats visible in Business Suite' };
+      }
+
+      const candidates = [];
+      for (const r of rows) {
+        const targetDate = mode === 'chips'
+          ? (r.labelDates.at(-1)?.date || null)
+          : (overrideDate || filter?.date || r.labelDates.at(-1)?.date || null);
+        if (!targetDate) continue;
+        const key = `${r.platform}|${r.name}|${r.time || ''}|${targetDate}`;
+        if (!manual && syncedRowKeys.has(key)) continue;
+        candidates.push({
+          key,
+          payload: {
+            platform: r.platform,
+            name: r.name,
+            snippet: r.snippet,
+            time: r.time,
+            threadId: r.threadId,
+            date: targetDate,
+          },
+        });
+      }
+
+      if (!candidates.length) {
+        if (manual) {
+          const msg = filter ? `All ${rows.length} chats already synced ✓` : 'No date labels found — filter by a date label (e.g. Nov 28)';
+          showToast(msg, filter ? 'ok' : 'err');
+        } else {
+          updateIdlePill();
+        }
+        return { ok: true, data: { matched: [], skipped: rows.map((r) => ({ name: r.name })), unmatched: [] } };
+      }
+
+      setPill(`ThreadOps · Syncing ${candidates.length}…`);
+      const res = await sendSync(overrideDate || filter?.date || null, candidates.map((c) => c.payload));
       if (!res?.ok) {
         showToast(`ThreadOps: ${res?.error || 'Check extension settings'}`, 'err');
-        return;
+        return res;
       }
       for (const c of candidates) syncedRowKeys.add(c.key);
       const d = res.data || {};
@@ -299,9 +380,14 @@
       if (kept) parts.push(`${kept} up to date`);
       if (miss) parts.push(`${miss} unmatched`);
       showToast(`ThreadOps: ${parts.join(' · ') || 'Done'} ✓`, miss && !added && !kept ? 'err' : 'ok');
+      return res;
     } finally {
       syncingNow = false;
     }
+  }
+
+  function syncVisibleNow(opts) {
+    return syncRows(opts);
   }
 
   // ── Live auto-sync when a date label is added to the open chat ────────────
@@ -347,6 +433,11 @@
     }
   }
 
+  function scheduleListSync(delay = 900) {
+    clearTimeout(listSyncTimer);
+    listSyncTimer = setTimeout(() => { syncVisibleNow({ manual: false }); }, delay);
+  }
+
   function checkLabelChanges() {
     if (!location.pathname.includes('/latest/inbox')) return;
     ensurePill();
@@ -378,9 +469,7 @@
       }
     }
 
-    // Also auto-sync visible filtered / date-chipped rows (e.g. initial load, filter select, or scroll)
-    clearTimeout(listSyncTimer);
-    listSyncTimer = setTimeout(() => { syncVisibleNow({ manual: false }); }, 900);
+    scheduleListSync(900);
   }
 
   const observer = new MutationObserver(() => {
@@ -389,7 +478,12 @@
   });
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label'] });
 
-  // Kick off once on initial page load
+  // Also capture manual scrolling of the virtualized chat list
+  document.addEventListener('scroll', () => {
+    if (!location.pathname.includes('/latest/inbox') || syncingNow) return;
+    scheduleListSync(500);
+  }, true);
+
   setTimeout(checkLabelChanges, 1200);
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -398,14 +492,23 @@
       const filter = onInbox ? readActiveFilter() : null;
       const rows = onInbox ? readVisibleRows() : [];
       const openChat = onInbox ? readOpenChat() : null;
+      const scroller = onInbox ? findListScroller() : null;
+      const hasMore = !!(scroller && scroller.scrollHeight > scroller.clientHeight + 20);
       sendResponse({
         onInbox,
         activeFilterLabel: filter?.label || null,
         activeFilterDate: filter?.date || null,
         rows,
+        hasMore,
         openChat,
       });
       return;
+    }
+    if (msg?.type === 'SYNC_FROM_POPUP') {
+      syncRows({ manual: true, sweep: true, overrideDate: msg.date || null, mode: msg.mode || 'auto' })
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: err?.message || 'Sync failed' }));
+      return true;
     }
     if (msg?.type === 'SHOW_TOAST') {
       showToast(msg.text, msg.kind);

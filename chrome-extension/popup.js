@@ -63,7 +63,7 @@ function renderResult(data, errorMsg) {
   }
 }
 
-async function runSync(date, chats) {
+async function runSync(date, mode) {
   const btnList = $('sync-list');
   const btnChips = $('sync-chips');
   btnList.disabled = true;
@@ -71,18 +71,14 @@ async function runSync(date, chats) {
   renderResult(null, null);
 
   try {
-    const res = await chrome.runtime.sendMessage({ type: 'SYNC_CHATS', date, chats });
+    const res = await chrome.tabs.sendMessage(currentTabId, { type: 'SYNC_FROM_POPUP', date, mode });
     if (!res?.ok) {
       renderResult(null, res?.error || 'Could not sync');
       return;
     }
     renderResult(res.data, null);
-    if (currentTabId && res.data?.matched?.length) {
-      chrome.tabs.sendMessage(currentTabId, {
-        type: 'SHOW_TOAST',
-        text: `Synced ${res.data.matched.length} chat${res.data.matched.length === 1 ? '' : 's'} to ThreadOps ✓`,
-      }).catch(() => {});
-    }
+  } catch (e) {
+    renderResult(null, e?.message || 'Reload the Business Suite tab and try again');
   } finally {
     btnList.disabled = false;
     btnChips.disabled = false;
@@ -142,7 +138,8 @@ async function init() {
 
   $('inbox-panel').classList.remove('hidden');
   const rows = inboxState.rows || [];
-  $('row-count').textContent = `${rows.length} chat${rows.length === 1 ? '' : 's'} visible`;
+  const plus = inboxState.hasMore ? '+' : '';
+  $('row-count').textContent = `${rows.length}${plus} chat${rows.length === 1 && !plus ? '' : 's'} in list`;
 
   if (inboxState.activeFilterDate) {
     $('filter-pill').textContent = `Filter: ${inboxState.activeFilterLabel}`;
@@ -155,26 +152,17 @@ async function init() {
   const chipRows = rows.filter((r) => r.labelDates?.length);
   if (chipRows.length) {
     $('sync-chips').classList.remove('hidden');
-    $('sync-chips').textContent = `Sync ${chipRows.length} row${chipRows.length === 1 ? '' : 's'} with visible date labels`;
+    $('sync-chips').textContent = `Sync all rows with date labels`;
   }
 
   $('sync-list').addEventListener('click', () => {
     const date = $('target-date').value;
     if (!date) return renderResult(null, 'Pick a date first');
-    if (!rows.length) return renderResult(null, 'No chats visible in Business Suite');
-    runSync(date, rows.map(({ platform, name, snippet, time, threadId }) => ({ platform, name, snippet, time, threadId })));
+    runSync(date, 'auto');
   });
 
   $('sync-chips').addEventListener('click', () => {
-    const payload = chipRows.map((r) => ({
-      platform: r.platform,
-      name: r.name,
-      snippet: r.snippet,
-      time: r.time,
-      threadId: r.threadId,
-      date: r.labelDates.at(-1).date,
-    }));
-    runSync(null, payload);
+    runSync(null, 'chips');
   });
 }
 
