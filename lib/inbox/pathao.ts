@@ -34,7 +34,7 @@ function toCommerceOrder(draft: DraftRow): CommerceOrder {
     pathaoStatus: 'Ready',
     pathaoConsignment: '',
     source: draft.order_type === 'exchange' ? 'Inbox Exchange' : 'Inbox',
-    notes: draft.order_type === 'exchange' ? 'Exchange parcel' : '',
+    notes: draft.order_type === 'exchange' ? 'Exchange parcel' : 'Inbox order',
   };
 }
 

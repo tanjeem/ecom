@@ -834,8 +834,9 @@ export async function createPathaoOrder(order: CommerceOrder, storeId?: number) 
     amount_to_collect: Number(order.payable || order.total || 0),
   };
 
+  const OPTIONAL = new Set(["special_instruction"]);
   const missing = Object.entries(body)
-    .filter(([, value]) => value === undefined || value === null || value === "" || Number.isNaN(value))
+    .filter(([key, value]) => !OPTIONAL.has(key) && (value === undefined || value === null || value === "" || Number.isNaN(value)))
     .map(([key]) => key);
 
   if (missing.length) {
