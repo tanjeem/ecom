@@ -223,11 +223,20 @@ export async function POST(request: NextRequest) {
       } else {
         // Check if this consignment belongs to a separate Inbox Order
         const label = pathaoLabel(orderStatus);
-        const { data: inboxHit } = await supabaseAdmin.from(DRAFTS)
+        let { data: inboxHit } = await supabaseAdmin.from(DRAFTS)
           .update({ pathao_status: label, updated_at: new Date().toISOString() })
           .eq('pathao_consignment_id', consignmentId)
           .select('id')
           .maybeSingle();
+        if (!inboxHit && /^IBX-/i.test(merchantOrderId)) {
+          const { data: byOrderNum } = await supabaseAdmin.from(DRAFTS)
+            .update({ pathao_consignment_id: consignmentId, pathao_status: label, updated_at: new Date().toISOString() })
+            .eq('order_number', merchantOrderId.toUpperCase())
+            .is('pathao_consignment_id', null)
+            .select('id')
+            .maybeSingle();
+          inboxHit = byOrderNum;
+        }
         if (inboxHit) {
           console.log(`[Pathao Webhook] Inbox order ${inboxHit.id} updated to "${label}"`);
           dashboardCache.clear();

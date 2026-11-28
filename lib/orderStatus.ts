@@ -53,6 +53,7 @@ export const PARCEL_STATUSES = [
   'Not Booked',
   'Ready',
   'Pickup Requested',
+  'Waiting For Pickup',
   'Pickup',
   'In Transit',
   'At the Sorting HUB',
@@ -73,7 +74,7 @@ export function parcelStatusColor(status?: string | null): string {
   const s = status || 'Not Booked';
   if (s === 'Not Booked') return '#64748b';
   if (s === 'Delivered' || s === 'Partial Delivery') return '#16864d';
-  if (s === 'Ready' || s === 'Pickup Requested') return '#b46a08';
+  if (s === 'Ready' || s === 'Pickup Requested' || s === 'Waiting For Pickup' || s === 'Waiting for Pickup') return '#b46a08';
   if (['Return', 'Paid Return', 'Returned to Merchant', 'Returned To Merchant', 'Return In Transit', 'Pickup Failed', 'Pickup Cancelled', 'Pickup Cancel', 'Delivery Failed', 'On Hold'].includes(s)) {
     return '#c23a3a';
   }

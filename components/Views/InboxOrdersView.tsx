@@ -1025,9 +1025,12 @@ function ConfirmedOrdersPanel({
   const refreshPathao = async () => {
     setRefreshing(true); setErr(''); setMsg('');
     try {
-      const r = await api<{ checked: number; updated: number; drafts: Draft[] }>('/api/inbox-orders/pathao');
+      const r = await api<{ checked: number; updated: number; matched?: number; drafts: Draft[] }>('/api/inbox-orders/pathao');
       if (r.drafts.length) onOrdersPatched(r.drafts);
-      setMsg(`Checked ${r.checked} active parcel${r.checked === 1 ? '' : 's'} · ${r.updated} updated`);
+      setMsg(
+        `Checked ${r.checked} order${r.checked === 1 ? '' : 's'} · ${r.updated} updated`
+        + (r.matched ? ` (${r.matched} linked from Pathao portal)` : ''),
+      );
     } catch (e) { setErr((e as Error).message); }
     finally { setRefreshing(false); }
   };

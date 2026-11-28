@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { DRAFTS, loadInboxCatalog } from '@/lib/inbox/scan';
+import { syncInboxPathaoIfStale } from '@/lib/inbox/pathao';
 import { dhakaDay } from '@/lib/inbox/extract';
 
 const wooAdmin = (process.env.WOOCOMMERCE_URL || '').replace(/\/$/, '');
@@ -29,6 +30,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (sp.get('confirmed')) {
+      await syncInboxPathaoIfStale();
       const [{ data, error }, catalog] = await Promise.all([
         supabaseAdmin.from(DRAFTS)
           .select('*')

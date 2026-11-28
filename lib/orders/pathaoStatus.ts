@@ -9,7 +9,7 @@ const slug = (status: string) =>
   status.toLowerCase().trim().replace(/^order\./, '').replace(/[\s_]+/g, '-').replace(/-the-/g, '-');
 
 const STAGES: Record<string, PathaoStage> = {
-  'pending': 'pre_pickup', 'created': 'pre_pickup', 'pickup-requested': 'pre_pickup', 'assigned-for-pickup': 'pre_pickup',
+  'pending': 'pre_pickup', 'created': 'pre_pickup', 'pickup-requested': 'pre_pickup', 'waiting-for-pickup': 'pre_pickup', 'waiting-pickup': 'pre_pickup', 'assigned-for-pickup': 'pre_pickup',
   'pickup-failed': 'pre_pickup',
   'picked': 'in_transit', 'at-sorting-hub': 'in_transit', 'in-transit': 'in_transit', 'received-at-last-mile-hub': 'in_transit',
   'assigned-for-delivery': 'in_transit', 'on-hold': 'in_transit', 'delivery-failed': 'in_transit', 'return-in-transit': 'in_transit',
