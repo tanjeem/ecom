@@ -59,7 +59,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'from and to must be dates (YYYY-MM-DD)' }, { status: 400 });
   }
   try {
-    const raw = (await getPathaoPortalOrders(from, to)).filter(p => !isReverse(p) && p.order_type !== 'Estimated');
+    const raw = (await getPathaoPortalOrders(from, to))
+      .filter(p => !isReverse(p) && p.order_type !== 'Estimated' && outcomeOf(p.order_status || '') !== 'cancelled');
     const orderId = (p: PathaoPortalOrder) => Number(String(p.merchant_order_id || '').replace(/\D/g, '')) || 0;
     await rememberParcelAmounts(raw);
     const booked = await getParcelAmounts(raw.map(p => p.order_consignment_id));
