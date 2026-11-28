@@ -11,12 +11,15 @@ const DEFAULT_PER_PAGE = 50;
 const COUNTS_TTL = 60 * 1000;
 
 /** Store-wide order count per app status, cached briefly. Null if WooCommerce's report fails. */
-async function getStatusCounts(): Promise<Record<OrderStatus | "all", number> | null> {
-  const cached = dashboardCache.get<Record<OrderStatus | "all", number>>("orders_status_counts");
+async function getStatusCounts(): Promise<Record<OrderStatus | "all" | "trash", number> | null> {
+  const cached = dashboardCache.get<Record<OrderStatus | "all" | "trash", number>>("orders_status_counts");
   if (cached) return cached;
   try {
-    const totals = await getWooStatusTotals();
-    const counts = { all: 0 } as Record<OrderStatus | "all", number>;
+    const [totals, trashPage] = await Promise.all([
+      getWooStatusTotals(),
+      getWooOrdersPage(1, 1, "trash").catch(() => ({ total: 0 })),
+    ]);
+    const counts = { all: 0, trash: trashPage.total } as Record<OrderStatus | "all" | "trash", number>;
     for (const status of ORDER_STATUSES) {
       counts[status] = STATUS_WOO_SLUGS[status].reduce((sum, slug) => sum + (totals[slug] ?? 0), 0);
       counts.all += counts[status];
@@ -33,9 +36,13 @@ export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const page    = Math.max(1, Number(sp.get("page")    || 1));
   const perPage = Math.max(1, Number(sp.get("perPage") || DEFAULT_PER_PAGE));
-  // `status` is an app status (paid, packed, …); filter WooCommerce by every slug it covers
+  // `status` is an app status (paid, packed, …) or "trash"; filter WooCommerce by every slug it covers
   const statusParam = sp.get("status") || "";
-  const status  = isOrderStatus(statusParam) ? STATUS_WOO_SLUGS[statusParam].join(",") : undefined;
+  const status  = statusParam === "trash"
+    ? "trash"
+    : isOrderStatus(statusParam)
+      ? STATUS_WOO_SLUGS[statusParam].join(",")
+      : undefined;
   const search  = sp.get("search")?.trim() || undefined;
 
   try {

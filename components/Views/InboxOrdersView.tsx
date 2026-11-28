@@ -6,6 +6,7 @@ import {
   Trash2, Plus, Undo2, Save, Search, CalendarDays, X, Truck, Package, PackageCheck, Clock, Coins, Send,
 } from 'lucide-react';
 import { KpiCard, Segmented, LoadingState, EmptyState } from '@/components/Finance/ui';
+import { PARCEL_STATUSES, parcelStatusColor } from '@/lib/orderStatus';
 
 // ── Types (mirror lib/inbox) ─────────────────────────────────────────────────
 
@@ -15,7 +16,7 @@ type Line = { product: string; productId?: number; variationId?: number; size?: 
 type Msg = { id: string; at: string; fromPage: boolean; text: string; images: string[]; links: { url: string; name?: string }[] };
 type Draft = {
   id: string; conversation_id: string; order_date: string; date_source: 'auto' | 'tag'; details_at: string | null;
-  fb_name: string | null; chat_link: string | null; status: 'pending' | 'confirming' | 'confirmed' | 'skipped';
+  fb_name: string | null; chat_link: string | null; status: 'pending' | 'confirming' | 'confirmed' | 'skipped' | 'cancelled' | 'trash';
   name: string | null; phone: string | null; address: string | null; city: string | null; email: string | null;
   items: Line[]; delivery_charge: number; order_type?: 'new' | 'exchange'; custom_total?: number | null; notes: string[]; excerpt: Msg[];
   duplicate_of: { id: number; status: string; total: string; date: string }[] | null;
@@ -136,8 +137,14 @@ function InboxOrderItems({ items, catalog }: { items: Line[]; catalog: Product[]
   );
 }
 
+const INBOX_ORDER_STATUS_STYLE: Record<'confirmed' | 'cancelled' | 'trash', { label: string; bg: string; color: string }> = {
+  confirmed: { label: 'Confirmed', bg: '#dcfce7', color: '#166534' },
+  cancelled: { label: 'Cancelled', bg: '#f1f5f9', color: '#475569' },
+  trash:     { label: 'Trash',     bg: '#fee2e2', color: '#991b1b' },
+};
+
 function ConfirmedOrdersTable({
-  orders, catalog, selected, onToggle, onToggleAll, onBookOne, busyId, showDate, onJumpDay,
+  orders, catalog, selected, onToggle, onToggleAll, onBookOne, onStatusChange, onPathaoStatusChange, onClearPathao, busyId, showDate, onJumpDay,
 }: {
   orders: Draft[];
   catalog: Product[];
@@ -145,25 +152,119 @@ function ConfirmedOrdersTable({
   onToggle: (id: string) => void;
   onToggleAll: (ids: string[]) => void;
   onBookOne: (id: string) => void;
+  onStatusChange: (id: string, status: 'confirmed' | 'cancelled' | 'trash') => void;
+  onPathaoStatusChange: (id: string, pathaoStatus: string) => void;
+  onClearPathao: (id: string) => void;
   busyId: string | null;
   showDate?: boolean;
   onJumpDay?: (day: string) => void;
 }) {
-  const readyIds = orders.filter((d) => !d.pathao_consignment_id).map((d) => d.id);
-  const allReadySelected = readyIds.length > 0 && readyIds.every((id) => selected.includes(id));
+  const allIds = orders.map((d) => d.id);
+  const allSelected = allIds.length > 0 && allIds.every((id) => selected.includes(id));
+
+  const statusSelect = (d: Draft) => {
+    const cur = (d.status === 'cancelled' || d.status === 'trash') ? d.status : 'confirmed';
+    const st = INBOX_ORDER_STATUS_STYLE[cur];
+    return (
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+        <select
+          value={cur}
+          aria-label={`Status of order ${d.order_number || d.id}`}
+          disabled={busyId === d.id}
+          onChange={(e) => onStatusChange(d.id, e.target.value as 'confirmed' | 'cancelled' | 'trash')}
+          style={{
+            background: st.bg, color: st.color, border: 'none', borderRadius: 99,
+            padding: '4px 8px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', outline: 'none',
+          }}
+        >
+          <option value="confirmed">Confirmed</option>
+          <option value="cancelled">Cancelled</option>
+          <option value="trash">Trash</option>
+        </select>
+        {cur !== 'trash' ? (
+          <button
+            type="button"
+            title="Move to Trash"
+            aria-label="Move to Trash"
+            disabled={busyId === d.id}
+            onClick={() => onStatusChange(d.id, 'trash')}
+            style={{
+              width: 24, height: 24, borderRadius: 6, border: `1px solid ${C.line}`,
+              background: '#fff', color: '#94a3b8', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+            }}
+          >
+            <Trash2 size={12} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            title="Restore to Confirmed"
+            disabled={busyId === d.id}
+            onClick={() => onStatusChange(d.id, 'confirmed')}
+            style={{
+              height: 24, padding: '0 7px', borderRadius: 6, border: '1px solid #cbd5e1',
+              background: '#f8fafc', color: C.ink, fontSize: '0.7rem', fontWeight: 700,
+              display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer',
+            }}
+          >
+            <Undo2 size={11} /> Restore
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const parcelControl = (d: Draft) => {
+    const current = d.pathao_status || 'Not Booked';
+    const pc = parcelStatusColor(current);
+    const hasCustom = !(PARCEL_STATUSES as readonly string[]).includes(current);
+    return (
+      <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <select
+            value={current}
+            aria-label={`Parcel status for ${d.order_number || d.id}`}
+            disabled={busyId === d.id}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === '__clear__') onClearPathao(d.id);
+              else onPathaoStatusChange(d.id, val);
+            }}
+            style={{
+              background: '#f8fafc', color: pc, border: `1px solid ${C.line}`,
+              borderRadius: 6, padding: '3px 7px', fontSize: '0.74rem', fontWeight: 700,
+              cursor: 'pointer', outline: 'none', maxWidth: 160,
+            }}
+          >
+            {hasCustom && <option value={current}>{current}</option>}
+            {PARCEL_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+            {d.pathao_consignment_id && <option value="__clear__">✕ Clear booking</option>}
+          </select>
+          {!d.pathao_consignment_id && d.status === 'confirmed' && (
+            <button type="button" onClick={() => onBookOne(d.id)} disabled={!!busyId}
+              style={{ ...btn('#e11d48'), padding: '5px 10px', fontSize: '0.74rem' }}>
+              {busyId === d.id ? <Loader2 size={12} className="spin" /> : <Truck size={12} />} Send
+            </button>
+          )}
+        </div>
+        {d.pathao_consignment_id && (
+          <span style={{ fontSize: '0.7rem', color: '#94a3b8', fontFamily: 'monospace' }}>{d.pathao_consignment_id}</span>
+        )}
+      </div>
+    );
+  };
 
   return (
     <>
       <div className="ibx-mobile-cards" style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 12, overflow: 'hidden' }}>
         {orders.map((d) => {
           const cod = draftCod(d);
-          const canBook = !d.pathao_consignment_id;
           const isSel = selected.includes(d.id);
           const refLabel = d.order_number || (d.woo_order_id ? `#${d.woo_order_id}` : '');
           return (
             <div key={d.id} style={{ padding: 14, borderBottom: `1px solid ${C.line}`, background: isSel ? '#eff6ff' : undefined, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                {canBook && <input type="checkbox" checked={isSel} onChange={() => onToggle(d.id)} style={{ width: 16, height: 16 }} />}
+                <input type="checkbox" checked={isSel} onChange={() => onToggle(d.id)} style={{ width: 16, height: 16 }} />
                 <strong style={{ fontSize: '0.9rem', color: C.ink }}>{d.name || d.fb_name || 'Customer'}</strong>
                 {refLabel && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: '#334155' }}>{refLabel}</span>}
                 {d.order_type === 'exchange' && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>Exchange</span>}
@@ -174,19 +275,14 @@ function ConfirmedOrdersTable({
                 <span>· {d.address || '—'}</span>
               </div>
               <InboxOrderItems items={d.items ?? []} catalog={catalog} />
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 4 }}>
-                <span style={{ fontSize: '0.72rem', color: C.green, fontWeight: 600 }}>
-                  {d.stock_deducted ? 'Stock deducted' : 'Confirmed'}{showDate ? ` · ${dayLabel(d.order_date)}` : ''}
-                </span>
-                {d.pathao_consignment_id ? (
-                  <span style={{ fontSize: '0.74rem', fontWeight: 700, padding: '4px 9px', borderRadius: 7, background: '#eef4ff', color: C.blue, border: '1px solid #bfdbfe', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <Truck size={12} /> {d.pathao_status || 'Booked'} · {d.pathao_consignment_id}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', paddingTop: 4 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {statusSelect(d)}
+                  <span style={{ fontSize: '0.71rem', color: d.stock_deducted ? C.green : C.muted, fontWeight: 600 }}>
+                    {d.stock_deducted ? 'Stock deducted' : 'Stock untouched'}{showDate ? ` · ${dayLabel(d.order_date)}` : ''}
                   </span>
-                ) : (
-                  <button type="button" onClick={() => onBookOne(d.id)} disabled={!!busyId} style={{ ...btn('#e11d48'), padding: '6px 12px', fontSize: '0.78rem' }}>
-                    {busyId === d.id ? <Loader2 size={13} className="spin" /> : <Truck size={13} />} Send to Pathao
-                  </button>
-                )}
+                </div>
+                {parcelControl(d)}
               </div>
             </div>
           );
@@ -194,13 +290,13 @@ function ConfirmedOrdersTable({
       </div>
 
       <div className="table-wrap ibx-desktop-table" style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)', overflowX: 'auto' }}>
-        <table style={{ width: '100%', minWidth: 980, borderCollapse: 'collapse' }}>
+        <table style={{ width: '100%', minWidth: 1120, borderCollapse: 'collapse' }}>
           <thead>
             <tr>
               <th style={{ width: 38, padding: '10px 12px' }}>
-                {readyIds.length > 0 && (
-                  <input type="checkbox" aria-label="Select all ready" checked={allReadySelected}
-                    onChange={() => onToggleAll(allReadySelected ? [] : readyIds)} />
+                {allIds.length > 0 && (
+                  <input type="checkbox" aria-label="Select all" checked={allSelected}
+                    onChange={() => onToggleAll(allSelected ? [] : allIds)} />
                 )}
               </th>
               <th style={{ textAlign: 'left', padding: '10px 12px' }}>Order</th>
@@ -208,21 +304,19 @@ function ConfirmedOrdersTable({
               <th style={{ textAlign: 'left', padding: '10px 12px' }}>Address</th>
               <th style={{ textAlign: 'left', padding: '10px 12px' }}>Products</th>
               <th style={{ textAlign: 'right', padding: '10px 12px' }}>COD</th>
+              <th style={{ textAlign: 'left', padding: '10px 12px' }}>Status</th>
               <th style={{ textAlign: 'right', padding: '10px 14px' }}>Pathao</th>
             </tr>
           </thead>
           <tbody>
             {orders.map((d) => {
               const cod = draftCod(d);
-              const canBook = !d.pathao_consignment_id;
               const isSel = selected.includes(d.id);
               const refLabel = d.order_number || (d.woo_order_id ? `#${d.woo_order_id}` : 'IBX');
               return (
                 <tr key={d.id} style={{ borderTop: `1px solid ${C.line}`, background: isSel ? '#eff6ff' : undefined }}>
                   <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
-                    {canBook && (
-                      <input type="checkbox" checked={isSel} onChange={() => onToggle(d.id)} aria-label={`Select ${refLabel}`} style={{ width: 15, height: 15, cursor: 'pointer' }} />
-                    )}
+                    <input type="checkbox" checked={isSel} onChange={() => onToggle(d.id)} aria-label={`Select ${refLabel}`} style={{ width: 15, height: 15, cursor: 'pointer' }} />
                   </td>
                   <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -258,20 +352,15 @@ function ConfirmedOrdersTable({
                   </td>
                   <td style={{ padding: '10px 12px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <div style={{ fontWeight: 800, fontSize: '0.88rem', color: C.ink }}>{money(cod)}</div>
-                    {d.stock_deducted && <div style={{ fontSize: '0.68rem', color: C.green, fontWeight: 600, marginTop: 2 }}>Stock deducted</div>}
+                    <div style={{ fontSize: '0.68rem', color: d.stock_deducted ? C.green : C.muted, fontWeight: 600, marginTop: 2 }}>
+                      {d.stock_deducted ? 'Stock deducted' : 'Stock untouched'}
+                    </div>
+                  </td>
+                  <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                    {statusSelect(d)}
                   </td>
                   <td style={{ padding: '10px 14px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    {d.pathao_consignment_id ? (
-                      <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                        <span style={{ fontSize: '0.76rem', fontWeight: 700, color: C.blue }}>{d.pathao_status || 'Booked'}</span>
-                        <span style={{ fontSize: '0.7rem', color: '#94a3b8', fontFamily: 'monospace', marginTop: 1 }}>{d.pathao_consignment_id}</span>
-                      </div>
-                    ) : (
-                      <button type="button" onClick={() => onBookOne(d.id)} disabled={!!busyId}
-                        style={{ ...btn('#e11d48'), padding: '6px 12px', fontSize: '0.77rem' }}>
-                        {busyId === d.id ? <Loader2 size={13} className="spin" /> : <Truck size={13} />} Send to Pathao
-                      </button>
-                    )}
+                    {parcelControl(d)}
                   </td>
                 </tr>
               );
@@ -906,6 +995,8 @@ function ChatsPanel({ today, onDated, onOpenDay }: {
 
 // ── Confirmed inbox orders across all dates (separate from WooCommerce) ──────
 
+type ConfirmedFilter = 'all' | 'ready' | 'booked' | 'exchange' | 'cancelled' | 'trash';
+
 function ConfirmedOrdersPanel({
   orders, catalog, today, loading, stores, storeId, onStoreChange, onReload, onOrdersPatched, onJumpDay,
   filter, onFilterChange,
@@ -920,8 +1011,8 @@ function ConfirmedOrdersPanel({
   onReload: () => void;
   onOrdersPatched: (updated: Draft[]) => void;
   onJumpDay: (day: string) => void;
-  filter: 'all' | 'ready' | 'booked' | 'exchange';
-  onFilterChange: (f: 'all' | 'ready' | 'booked' | 'exchange') => void;
+  filter: ConfirmedFilter;
+  onFilterChange: (f: ConfirmedFilter) => void;
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const [bookingId, setBookingId] = useState<string | null>(null);
@@ -941,6 +1032,47 @@ function ConfirmedOrdersPanel({
     finally { setRefreshing(false); }
   };
 
+  const patchDraft = async (id: string, body: Record<string, unknown>, successText?: string) => {
+    setBookingId(id); setErr(''); setMsg('');
+    try {
+      const r = await api<{ draft: Draft }>(`/api/inbox-orders/${id}`, {
+        method: 'PATCH', body: JSON.stringify(body),
+      });
+      onOrdersPatched([r.draft]);
+      if (successText) setMsg(successText);
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBookingId(null); }
+  };
+
+  const changeStatus = async (id: string, status: 'confirmed' | 'cancelled' | 'trash') => {
+    const labelMap = { confirmed: 'Restored to Confirmed (WooCommerce stock deducted)', cancelled: 'Marked Cancelled (WooCommerce stock restored)', trash: 'Moved to Trash (WooCommerce stock restored)' };
+    await patchDraft(id, { status }, labelMap[status]);
+    setSelected((prev) => prev.filter((x) => x !== id));
+  };
+
+  const bulkStatus = async (status: 'confirmed' | 'cancelled' | 'trash') => {
+    if (!selected.length) return;
+    setBookingId('bulk'); setErr(''); setMsg('');
+    const patched: Draft[] = [];
+    let failed = 0;
+    for (const id of selected) {
+      try {
+        const r = await api<{ draft: Draft }>(`/api/inbox-orders/${id}`, {
+          method: 'PATCH', body: JSON.stringify({ status }),
+        });
+        patched.push(r.draft);
+      } catch {
+        failed++;
+      }
+    }
+    if (patched.length) onOrdersPatched(patched);
+    setSelected([]);
+    setBookingId(null);
+    const noun = status === 'trash' ? 'Trash' : status === 'cancelled' ? 'Cancelled' : 'Confirmed';
+    if (failed) setErr(`Updated ${patched.length} to ${noun} (${failed} failed).`);
+    else setMsg(`Updated ${patched.length} order${patched.length === 1 ? '' : 's'} to ${noun}.`);
+  };
+
   const bookOne = async (id: string) => {
     setBookingId(id); setErr(''); setMsg('');
     try {
@@ -955,11 +1087,15 @@ function ConfirmedOrdersPanel({
   };
 
   const bookSelected = async () => {
-    if (!selected.length) return;
+    const readyIds = shown.filter((d) => selected.includes(d.id) && d.status === 'confirmed' && !d.pathao_consignment_id).map((d) => d.id);
+    if (!readyIds.length) {
+      setErr('Pick at least one unbooked Confirmed order to send to Pathao.');
+      return;
+    }
     setBookingId('bulk'); setErr(''); setMsg('');
     try {
       const r = await api<{ succeeded: { id: string }[]; failed: { id: string; error: string }[]; drafts: Draft[] }>('/api/inbox-orders/pathao', {
-        method: 'POST', body: JSON.stringify({ ids: selected, storeId: storeId ?? undefined }),
+        method: 'POST', body: JSON.stringify({ ids: readyIds, storeId: storeId ?? undefined }),
       });
       if (r.drafts.length) onOrdersPatched(r.drafts);
       setSelected([]);
@@ -973,19 +1109,27 @@ function ConfirmedOrdersPanel({
   const list = orders ?? [];
   const dates = useMemo(() => [...new Set(list.map((d) => d.order_date))].sort((a, b) => b.localeCompare(a)), [list]);
   const counts = useMemo(() => {
-    let ready = 0, booked = 0, exchange = 0;
+    let confirmed = 0, ready = 0, booked = 0, exchange = 0, cancelled = 0, trash = 0;
     for (const d of list) {
+      if (d.status === 'cancelled') { cancelled++; continue; }
+      if (d.status === 'trash') { trash++; continue; }
+      confirmed++;
       if (d.pathao_consignment_id) booked++; else ready++;
       if (d.order_type === 'exchange') exchange++;
     }
-    return { all: list.length, ready, booked, exchange };
+    return { all: confirmed, ready, booked, exchange, cancelled, trash };
   }, [list]);
 
   const shown = list.filter((d) => {
     if (dateFilter !== 'all' && d.order_date !== dateFilter) return false;
-    if (filter === 'ready' && d.pathao_consignment_id) return false;
-    if (filter === 'booked' && !d.pathao_consignment_id) return false;
-    if (filter === 'exchange' && d.order_type !== 'exchange') return false;
+    if (filter === 'cancelled') { if (d.status !== 'cancelled') return false; }
+    else if (filter === 'trash') { if (d.status !== 'trash') return false; }
+    else {
+      if (d.status !== 'confirmed') return false;
+      if (filter === 'ready' && d.pathao_consignment_id) return false;
+      if (filter === 'booked' && !d.pathao_consignment_id) return false;
+      if (filter === 'exchange' && d.order_type !== 'exchange') return false;
+    }
     if (!q) return true;
     return [
       d.order_number ?? '', d.name ?? '', d.fb_name ?? '', d.phone ?? '', d.address ?? '',
@@ -995,20 +1139,27 @@ function ConfirmedOrdersPanel({
   });
 
   const selectedCod = shown.filter((d) => selected.includes(d.id)).reduce((s, d) => s + draftCod(d), 0);
+  const selectedReadyCount = shown.filter((d) => selected.includes(d.id) && d.status === 'confirmed' && !d.pathao_consignment_id).length;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={TOOLBAR}>
-        <Segmented
-          value={filter}
-          onChange={onFilterChange}
-          options={[
-            { id: 'all', label: `All (${counts.all})` },
-            { id: 'ready', label: `Ready (${counts.ready})` },
-            { id: 'booked', label: `In Pathao (${counts.booked})` },
-            { id: 'exchange', label: `Exchange (${counts.exchange})` },
-          ]}
-        />
+        <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
+          <div style={{ width: 'max-content' }}>
+            <Segmented
+              value={filter}
+              onChange={(f) => { setSelected([]); onFilterChange(f); }}
+              options={[
+                { id: 'all', label: `All (${counts.all})` },
+                { id: 'ready', label: `Ready (${counts.ready})` },
+                { id: 'booked', label: `In Pathao (${counts.booked})` },
+                { id: 'exchange', label: `Exchange (${counts.exchange})` },
+                { id: 'cancelled', label: `Cancelled (${counts.cancelled})` },
+                { id: 'trash', label: `Trash (${counts.trash})` },
+              ]}
+            />
+          </div>
+        </div>
 
         <div style={{ position: 'relative', width: 230, minWidth: 160 }}>
           <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
@@ -1045,10 +1196,10 @@ function ConfirmedOrdersPanel({
               {stores.map((s) => <option key={s.storeId} value={s.storeId}>{s.storeName}{s.isDefaultStore ? ' (default)' : ''}</option>)}
             </select>
           )}
-          <button type="button" className="primary-action" onClick={bookSelected} disabled={!selected.length || !!bookingId}
-            style={{ ...CTRL, opacity: selected.length ? 1 : 0.45, cursor: selected.length ? 'pointer' : 'not-allowed' }}>
+          <button type="button" className="primary-action" onClick={bookSelected} disabled={!selectedReadyCount || !!bookingId}
+            style={{ ...CTRL, opacity: selectedReadyCount ? 1 : 0.45, cursor: selectedReadyCount ? 'pointer' : 'not-allowed' }}>
             <Send size={13} />
-            {selected.length ? `Book Pathao (${selected.length})` : 'Book Pathao'}
+            {selectedReadyCount ? `Book Pathao (${selectedReadyCount})` : 'Book Pathao'}
           </button>
         </div>
       </div>
@@ -1075,29 +1226,59 @@ function ConfirmedOrdersPanel({
           onToggle={(id) => setSelected((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])}
           onToggleAll={setSelected}
           onBookOne={bookOne}
+          onStatusChange={changeStatus}
+          onPathaoStatusChange={(id, pathaoStatus) => patchDraft(id, { pathaoStatus })}
+          onClearPathao={(id) => patchDraft(id, { clearPathao: true }, 'Pathao consignment cleared')}
           busyId={bookingId}
           showDate
           onJumpDay={onJumpDay}
         />
       ) : (
-        <EmptyState icon={PackageCheck} title="No confirmed inbox orders match" hint="Confirm orders from Needs review or adjust the filters above." />
+        <EmptyState icon={PackageCheck} title={filter === 'trash' ? 'Trash is empty' : filter === 'cancelled' ? 'No cancelled inbox orders' : 'No confirmed inbox orders match'} hint="Confirm orders from Needs review or adjust the filters above." />
       )}
 
       {selected.length > 0 && (
         <div style={{
           position: 'fixed', bottom: 'var(--selection-bar-bottom, 24px)', left: '50%', transform: 'translateX(-50%)',
           maxWidth: 'calc(100vw - 24px)', background: '#1e293b', color: '#f8fafc', borderRadius: 10,
-          padding: '12px 20px', display: 'flex', alignItems: 'center', gap: 16,
+          padding: '12px 20px', display: 'flex', alignItems: 'center', gap: 12,
           boxShadow: '0 4px 24px rgba(0,0,0,0.25)', zIndex: 50, whiteSpace: 'nowrap',
         }}>
           <span style={{ fontSize: '0.875rem' }}>
             <strong>{selected.length}</strong> selected · {money(selectedCod)}
           </span>
-          <button type="button" onClick={bookSelected} disabled={!!bookingId}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 16px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
-            <Send size={13} />
-            {bookingId === 'bulk' ? 'Booking…' : 'Book with Pathao'}
-          </button>
+          {filter === 'trash' || filter === 'cancelled' ? (
+            <>
+              <button type="button" onClick={() => bulkStatus('confirmed')} disabled={!!bookingId}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#16a34a', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 14px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                <Undo2 size={13} /> Restore Confirmed
+              </button>
+              {filter === 'cancelled' && (
+                <button type="button" onClick={() => bulkStatus('trash')} disabled={!!bookingId}
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                  <Trash2 size={13} /> Trash
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {selectedReadyCount > 0 && (
+                <button type="button" onClick={bookSelected} disabled={!!bookingId}
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 16px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                  <Send size={13} />
+                  {bookingId === 'bulk' ? 'Booking…' : `Book Pathao (${selectedReadyCount})`}
+                </button>
+              )}
+              <button type="button" onClick={() => bulkStatus('cancelled')} disabled={!!bookingId}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#475569', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                Cancel
+              </button>
+              <button type="button" onClick={() => bulkStatus('trash')} disabled={!!bookingId}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                <Trash2 size={13} /> Trash
+              </button>
+            </>
+          )}
           <button type="button" onClick={() => setSelected([])} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', padding: 4 }}>
             <X size={14} />
           </button>
@@ -1116,7 +1297,7 @@ export function InboxOrdersView() {
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [confirmedOrders, setConfirmedOrders] = useState<Draft[] | null>(null);
   const [confirmedLoading, setConfirmedLoading] = useState(false);
-  const [confirmedFilter, setConfirmedFilter] = useState<'all' | 'ready' | 'booked' | 'exchange'>('all');
+  const [confirmedFilter, setConfirmedFilter] = useState<ConfirmedFilter>('all');
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [wooAdmin, setWooAdmin] = useState('');
   const [tab, setTab] = useState<'pending' | 'skipped'>('pending');
@@ -1205,14 +1386,16 @@ export function InboxOrdersView() {
   }, [drafts]);
 
   const kpi = useMemo(() => {
-    let ready = 0, booked = 0, exchanges = 0, codTotal = 0;
+    let ready = 0, booked = 0, exchanges = 0, codTotal = 0, totalConfirmed = 0;
     for (const d of confirmedOrders ?? []) {
+      if (d.status !== 'confirmed') continue;
+      totalConfirmed++;
       if (d.pathao_consignment_id) booked++; else ready++;
       if (d.order_type === 'exchange') exchanges++;
       codTotal += draftCod(d);
     }
     const waitingTotal = Object.values(summary).reduce((s, d) => s + (d.pending || 0), 0);
-    return { ready, booked, exchanges, codTotal, waitingTotal, totalConfirmed: (confirmedOrders ?? []).length };
+    return { ready, booked, exchanges, codTotal, waitingTotal, totalConfirmed };
   }, [confirmedOrders, summary]);
 
   const quickDays = useMemo(() => {

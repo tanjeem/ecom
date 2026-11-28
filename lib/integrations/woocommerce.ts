@@ -133,10 +133,12 @@ function normalizeStatus(wooStatus: string, threadopsStatus?: string): OrderStat
   if (threadopsStatus === "packed") return "packed";
   if (threadopsStatus === "hold") return "hold";
   if (threadopsStatus === "returned") return "returned";
+  if (threadopsStatus === "cancelled") return "cancelled";
   if (wooStatus === "packed") return "packed";
   if (wooStatus === "dispatched") return "dispatched";
   if (wooStatus === "on-hold") return "hold";
-  if (wooStatus === "refunded" || wooStatus === "cancelled" || wooStatus === "failed") return "returned";
+  if (wooStatus === "cancelled") return "cancelled";
+  if (wooStatus === "refunded" || wooStatus === "failed") return "returned";
   if (wooStatus === "completed") return "completed";
   if (wooStatus === "processing" || wooStatus === "pending") return "paid";
   return "paid";
@@ -166,6 +168,7 @@ export function normalizeWooOrder(order: WooOrder): CommerceOrder {
       "Order item",
     payment: order.payment_method_title || order.payment_method || "Unknown",
     status: normalizeStatus(order.status, meta._threadops_status),
+    wooStatus: order.status,
     courier: "Pathao",
     pathaoStatus: meta.ptc_status || meta.pathao_status || "Not Booked",
     pathaoConsignment: meta.ptc_consignment_id || meta.pathao_consignment_id || "",
@@ -477,6 +480,17 @@ export async function createInboxWooOrder(payload: InboxOrderInput, extras: Inbo
   return normalizeWooOrder(created);
 }
 
+async function wooPutOrder(wooId: number, payload: Record<string, unknown>, label: string): Promise<boolean> {
+  if (!hasEnv(requiredWooEnv)) return false;
+  try {
+    await wooFetch(`/orders/${wooId}`, { method: "PUT", body: JSON.stringify(payload) });
+    return true;
+  } catch (e) {
+    console.warn(`${label}(${wooId}):`, e);
+    return false;
+  }
+}
+
 /**
  * Write Pathao consignment ID and status back to a WooCommerce order's meta.
  * Called immediately after a successful Pathao booking so the order shows
@@ -488,51 +502,53 @@ export async function updateWooOrderPathaoMeta(
   pathaoStatus: string,
   deliveryFee?: number,
 ): Promise<void> {
-  if (!hasEnv(requiredWooEnv)) return;
-  try {
-    const auth = Buffer.from(
-      `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`,
-    ).toString("base64");
-    const meta: Array<{ key: string; value: string }> = [
-      { key: "ptc_consignment_id", value: consignmentId },
-      { key: "ptc_status",         value: pathaoStatus  },
-      // Marks this order as genuinely booked by us — the Pathao webhook requires this
-      // marker before trusting any consignment ID match, so foreign/unrelated Pathao
-      // shipments (e.g. from another store on the same merchant account) can never
-      // attach their status to an order we never sent.
-      { key: "ptc_booked_by_us",   value: "1" },
-    ];
-    if (deliveryFee != null) meta.push({ key: "pathao_delivery_fee", value: String(deliveryFee) });
-    await fetch(`${getWooBaseURL()}/wp-json/wc/v3/orders/${wooId}`, {
-      method: "PUT",
-      headers: {
-        Authorization: `Basic ${auth}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({ meta_data: meta }),
-      cache: "no-store",
-    });
-  } catch (e) {
-    console.warn(`updateWooOrderPathaoMeta(${wooId}):`, e);
-  }
+  const meta: Array<{ key: string; value: string }> = [
+    { key: "ptc_consignment_id", value: consignmentId },
+    { key: "ptc_status",         value: pathaoStatus  },
+    // Marks this order as genuinely booked by us — the Pathao webhook requires this
+    // marker before trusting any consignment ID match, so foreign/unrelated Pathao
+    // shipments (e.g. from another store on the same merchant account) can never
+    // attach their status to an order we never sent.
+    { key: "ptc_booked_by_us",   value: "1" },
+  ];
+  if (deliveryFee != null) meta.push({ key: "pathao_delivery_fee", value: String(deliveryFee) });
+  await wooPutOrder(wooId, { meta_data: meta }, "updateWooOrderPathaoMeta");
+}
+
+export async function updateWooOrderPathaoStatus(wooId: number, pathaoStatus: string): Promise<void> {
+  await wooFetch(`/orders/${wooId}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      meta_data: [
+        { key: "ptc_status", value: pathaoStatus },
+        { key: "pathao_status", value: pathaoStatus },
+      ],
+    }),
+  });
+}
+
+export async function clearWooOrderPathaoMeta(wooId: number): Promise<void> {
+  await wooFetch(`/orders/${wooId}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      meta_data: [
+        { key: "ptc_consignment_id", value: "" },
+        { key: "pathao_consignment_id", value: "" },
+        { key: "ptc_booked_by_us", value: "" },
+        { key: "ptc_status", value: "Not Booked" },
+        { key: "pathao_status", value: "Not Booked" },
+        { key: "pathao_delivery_fee", value: "" },
+      ],
+    }),
+  });
+}
+
+export async function trashWooOrder(wooId: number): Promise<void> {
+  await wooFetch(`/orders/${wooId}`, { method: "DELETE" });
 }
 
 export async function updateWooOrderStatus(wooId: number, status: string): Promise<void> {
-  if (!hasEnv(requiredWooEnv)) return;
-  try {
-    const auth = Buffer.from(
-      `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`,
-    ).toString("base64");
-    await fetch(`${getWooBaseURL()}/wp-json/wc/v3/orders/${wooId}`, {
-      method: "PUT",
-      headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ status }),
-      cache: "no-store",
-    });
-  } catch (e) {
-    console.warn(`updateWooOrderStatus(${wooId}, ${status}):`, e);
-  }
+  await wooPutOrder(wooId, { status }, `updateWooOrderStatus(${status})`);
 }
 
 export type WooLineItem = { product_id: number; name: string; quantity: number; total: number };
@@ -676,13 +692,9 @@ export async function getWooStock(productId: number, variationId: number | null)
   return row.stock_quantity ?? 0;
 }
 
-/**
- * Deduct `qty` from WooCommerce stock for each line item (clamped at 0).
- * Used when confirming an inbox order without creating a WooCommerce order.
- * Rolls back earlier lines if a later WooCommerce update fails.
- */
-export async function deductWooStock(
+async function adjustWooStock(
   items: Array<{ productId?: number; variationId?: number; qty: number }>,
+  direction: -1 | 1,
 ): Promise<Array<{ productId: number; variationId: number | null; from: number; to: number }>> {
   const totals = new Map<string, { productId: number; variationId: number | null; qty: number }>();
   for (const item of items) {
@@ -697,7 +709,7 @@ export async function deductWooStock(
   try {
     for (const entry of totals.values()) {
       const current = await getWooStock(entry.productId, entry.variationId);
-      const next = Math.max(0, current - entry.qty);
+      const next = Math.max(0, current + direction * entry.qty);
       await setWooStock(entry.productId, entry.variationId, next);
       applied.push({ productId: entry.productId, variationId: entry.variationId, from: current, to: next });
     }
@@ -706,6 +718,24 @@ export async function deductWooStock(
     await Promise.allSettled(applied.map((a) => setWooStock(a.productId, a.variationId, a.from)));
     throw err;
   }
+}
+
+/**
+ * Deduct `qty` from WooCommerce stock for each line item (clamped at 0).
+ * Used when confirming an inbox order without creating a WooCommerce order.
+ * Rolls back earlier lines if a later WooCommerce update fails.
+ */
+export function deductWooStock(
+  items: Array<{ productId?: number; variationId?: number; qty: number }>,
+) {
+  return adjustWooStock(items, -1);
+}
+
+/** Add `qty` back to WooCommerce stock when cancelling or trashing a confirmed inbox order. */
+export function restoreWooStock(
+  items: Array<{ productId?: number; variationId?: number; qty: number }>,
+) {
+  return adjustWooStock(items, 1);
 }
 
 export type WooSyncOrder = {

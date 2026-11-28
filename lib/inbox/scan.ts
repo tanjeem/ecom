@@ -18,7 +18,7 @@ export type DraftRow = {
   details_at: string | null;
   fb_name: string | null;
   chat_link: string | null;
-  status: 'pending' | 'confirming' | 'confirmed' | 'skipped';
+  status: 'pending' | 'confirming' | 'confirmed' | 'skipped' | 'cancelled' | 'trash';
   edited: boolean;
   name: string | null;
   phone: string | null;

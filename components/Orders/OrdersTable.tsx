@@ -1,9 +1,9 @@
 'use client';
 
 import React from 'react';
-import { Package } from 'lucide-react';
+import { Package, Trash2, Undo2 } from 'lucide-react';
 import type { CommerceOrder, OrderStatus } from '@/lib/types/commerce';
-import { ORDER_STATUSES, STATUS_LABEL, STATUS_STYLE } from '@/lib/orderStatus';
+import { ORDER_STATUSES, PARCEL_STATUSES, STATUS_LABEL, STATUS_STYLE, parcelStatusColor } from '@/lib/orderStatus';
 
 interface OrdersTableProps {
   readonly orders: CommerceOrder[];
@@ -12,30 +12,10 @@ interface OrdersTableProps {
   readonly onSelectAll: (selected: boolean) => void;
   readonly onOrderClick: (order: CommerceOrder) => void;
   readonly onStatusChange: (order: CommerceOrder, newStatus: OrderStatus) => void;
-}
-
-const PATHAO_COLOR: Record<string, string> = {
-  'Delivered':                '#16864d',
-  'Partial Delivery':         '#16864d',
-  'In Transit':               '#2563eb',
-  'Pickup':                   '#2563eb',
-  'Assigned for Delivery':    '#2563eb',
-  'At the Sorting HUB':       '#2563eb',
-  'Received at Last Mile Hub':'#2563eb',
-  'Return':                   '#c23a3a',
-  'Returned to Merchant':     '#c23a3a',
-  'Paid Return':              '#c23a3a',
-  'Pickup Failed':            '#c23a3a',
-  'Pickup Cancelled':         '#c23a3a',
-  'Delivery Failed':          '#c23a3a',
-  'On Hold':                  '#c23a3a',
-  'Ready':                    '#b46a08',
-  'Pickup Requested':         '#b46a08',
-  'Not Booked':               '#9ca3af',
-};
-
-function pathaoColor(status: string): string {
-  return PATHAO_COLOR[status] ?? '#6d4ed9';
+  readonly onPathaoStatusChange: (order: CommerceOrder, newStatus: string) => void;
+  readonly onClearPathao: (order: CommerceOrder) => void;
+  readonly onTrashOrder: (order: CommerceOrder) => void;
+  readonly onRestoreOrder: (order: CommerceOrder) => void;
 }
 
 function fmtDate(iso?: string): string {
@@ -119,21 +99,88 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
   onSelectAll,
   onOrderClick,
   onStatusChange,
+  onPathaoStatusChange,
+  onClearPathao,
+  onTrashOrder,
+  onRestoreOrder,
 }) => {
   const allSelected = orders.length > 0 && selectedOrders.length === orders.length;
 
   const statusSelect = (order: CommerceOrder) => {
-    const sc = STATUS_STYLE[order.status] ?? STATUS_STYLE.paid;
+    const isTrash = order.wooStatus === 'trash';
+    const sc = isTrash ? { bg: '#fee2e2', color: '#991b1b', accent: '#dc2626' } : (STATUS_STYLE[order.status] ?? STATUS_STYLE.paid);
     return (
-      <select
-        value={order.status}
-        aria-label={`Status of order ${order.id}`}
-        onClick={(e) => e.stopPropagation()}
-        onChange={(e) => onStatusChange(order, e.target.value as OrderStatus)}
-        style={{ background: sc.bg, color: sc.color, border: 'none', borderRadius: 99, padding: '4px 8px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', outline: 'none' }}
-      >
-        {ORDER_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
-      </select>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={(e) => e.stopPropagation()}>
+        {isTrash ? (
+          <button
+            type="button"
+            onClick={() => onRestoreOrder(order)}
+            title="Restore order from Trash"
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 4,
+              background: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1',
+              borderRadius: 99, padding: '3px 9px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer',
+            }}
+          >
+            <Undo2 size={11} /> Restore
+          </button>
+        ) : (
+          <>
+            <select
+              value={order.status}
+              aria-label={`Status of order ${order.id}`}
+              onChange={(e) => onStatusChange(order, e.target.value as OrderStatus)}
+              style={{ background: sc.bg, color: sc.color, border: 'none', borderRadius: 99, padding: '4px 8px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', outline: 'none' }}
+            >
+              {ORDER_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+            </select>
+            <button
+              type="button"
+              onClick={() => onTrashOrder(order)}
+              title={`Move ${order.id} to Trash`}
+              aria-label={`Move ${order.id} to Trash`}
+              style={{
+                width: 24, height: 24, borderRadius: 6, border: '1px solid #e2e8f0',
+                background: '#fff', color: '#94a3b8', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <Trash2 size={12} />
+            </button>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const parcelSelect = (order: CommerceOrder) => {
+    const current = order.pathaoStatus || 'Not Booked';
+    const pc = parcelStatusColor(current);
+    const hasCustom = !(PARCEL_STATUSES as readonly string[]).includes(current);
+    return (
+      <div style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }} onClick={(e) => e.stopPropagation()}>
+        <select
+          value={current}
+          aria-label={`Parcel status of order ${order.id}`}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (val === '__clear__') onClearPathao(order);
+            else onPathaoStatusChange(order, val);
+          }}
+          style={{
+            background: '#f8fafc', color: pc, border: '1px solid #e2e8f0',
+            borderRadius: 6, padding: '3px 7px', fontSize: '0.75rem', fontWeight: 700,
+            cursor: 'pointer', outline: 'none', maxWidth: 165,
+          }}
+        >
+          {hasCustom && <option value={current}>{current}</option>}
+          {PARCEL_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+          {order.pathaoConsignment && <option value="__clear__">✕ Clear booking</option>}
+        </select>
+        {order.pathaoConsignment && (
+          <div style={{ fontSize: '0.7rem', color: '#94a3b8', fontFamily: 'monospace' }}>{order.pathaoConsignment}</div>
+        )}
+      </div>
     );
   };
 
@@ -171,8 +218,8 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
               <div style={{ marginTop: 8 }}>
                 <OrderItemsCell order={order} />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6, fontSize: '0.74rem' }}>
-                <span style={{ color: pathaoColor(order.pathaoStatus || 'Not Booked'), fontWeight: 700, whiteSpace: 'nowrap' }}>{order.pathaoStatus || 'Not Booked'}</span>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+                {parcelSelect(order)}
               </div>
             </div>
           </div>
@@ -184,7 +231,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
     </div>
 
     <div className="table-wrap orders-table" style={{ overflowX: 'auto' }}>
-      <table style={{ minWidth: 1080 }}>
+      <table style={{ minWidth: 1120 }}>
         <thead>
           <tr>
             <th style={{ width: 36 }}>
@@ -202,8 +249,6 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
         </thead>
         <tbody>
           {orders.map((order) => {
-            const sc = STATUS_STYLE[order.status] ?? STATUS_STYLE.paid;
-            const pc = pathaoColor(order.pathaoStatus || 'Not Booked');
             const isSelected = selectedOrders.includes(order.id);
 
             return (
@@ -242,27 +287,11 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
                 </td>
 
                 <td onClick={(e) => e.stopPropagation()}>
-                  <select
-                    value={order.status}
-                    onChange={(e) => onStatusChange(order, e.target.value as OrderStatus)}
-                    style={{
-                      background: sc.bg, color: sc.color,
-                      border: 'none', borderRadius: 99,
-                      padding: '3px 8px', fontSize: '0.72rem', fontWeight: 700,
-                      cursor: 'pointer', outline: 'none',
-                    }}
-                  >
-                    {ORDER_STATUSES.map((s) => (
-                      <option key={s} value={s}>{STATUS_LABEL[s]}</option>
-                    ))}
-                  </select>
+                  {statusSelect(order)}
                 </td>
 
-                <td style={{ whiteSpace: 'nowrap' }}>
-                  <div style={{ fontSize: '0.8rem', fontWeight: 600, color: pc }}>{order.pathaoStatus || 'Not Booked'}</div>
-                  {order.pathaoConsignment && (
-                    <div style={{ fontSize: '0.7rem', color: '#94a3b8', fontFamily: 'monospace', marginTop: 2 }}>{order.pathaoConsignment}</div>
-                  )}
+                <td style={{ whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                  {parcelSelect(order)}
                 </td>
               </tr>
             );

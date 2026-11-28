@@ -1,22 +1,23 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { RefreshCw, Download, Send, X, ChevronLeft, ChevronRight, PackageCheck, Truck, CheckCircle2, RotateCcw } from 'lucide-react';
+import { RefreshCw, Download, Send, X, ChevronLeft, ChevronRight, PackageCheck, Truck, CheckCircle2, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { InboxOrderForm, BulkOrderForm, type InboxOrderData } from '@/components/Orders/InboxOrderForm';
 import { OrdersTable } from '@/components/Orders/OrdersTable';
 import { PathaoSyncPanel } from '@/components/Orders/PathaoSyncPanel';
 import type { SyncReport } from '@/lib/orders/pathaoSync';
 import type { CommerceOrder, OrderStatus } from '@/lib/types/commerce';
-import { ORDER_STATUSES, STATUS_LABEL, STATUS_STYLE } from '@/lib/orderStatus';
+import { ORDER_STATUSES, PARCEL_STATUSES, STATUS_LABEL, STATUS_STYLE, parcelStatusColor } from '@/lib/orderStatus';
 import { KpiCard, Segmented, ErrorState } from '@/components/Finance/ui';
 
-type FilterType = 'all' | OrderStatus;
+type FilterType = 'all' | OrderStatus | 'trash';
 
 type StatusCounts = Record<FilterType, number>;
 
 const FILTERS: { key: FilterType; label: string }[] = [
   { key: 'all', label: 'All' },
   ...ORDER_STATUSES.map((key) => ({ key, label: STATUS_LABEL[key] })),
+  { key: 'trash', label: 'Trash' },
 ];
 
 const PER_PAGE = 50;
@@ -74,19 +75,17 @@ function bannerColor(state: 'loading' | 'done' | 'error'): string {
   return '#1d4ed8';
 }
 
-function pathaoStatusColor(status: string | undefined): string {
-  if (!status || status === 'Not Booked') return '#9ca3af';
-  if (status === 'Delivered' || status === 'Partial Delivery') return '#16864d';
-  if (['Return', 'Paid Return', 'Returned to Merchant', 'Delivery Failed', 'Pickup Failed'].includes(status)) return '#dc2626';
-  return '#2563eb';
-}
-
 type PathaoStore = { storeId: number; storeName: string; isDefaultStore: boolean };
 
 function OrderDetailPanel({
   order,
   onClose,
   onBook,
+  onStatusChange,
+  onPathaoStatusChange,
+  onClearPathao,
+  onTrash,
+  onRestore,
   stores,
   selectedStoreId,
   onStoreChange,
@@ -94,12 +93,20 @@ function OrderDetailPanel({
   readonly order: CommerceOrder;
   readonly onClose: () => void;
   readonly onBook: (order: CommerceOrder) => void;
+  readonly onStatusChange: (order: CommerceOrder, newStatus: OrderStatus) => void;
+  readonly onPathaoStatusChange: (order: CommerceOrder, newStatus: string) => void;
+  readonly onClearPathao: (order: CommerceOrder) => void;
+  readonly onTrash: (order: CommerceOrder) => void;
+  readonly onRestore: (order: CommerceOrder) => void;
   readonly stores: PathaoStore[];
   readonly selectedStoreId: number | null;
   readonly onStoreChange: (storeId: number) => void;
 }) {
-  const sc = STATUS_STYLE[order.status] ?? STATUS_STYLE.paid;
-  const displayStatus = STATUS_LABEL[order.status] ?? order.status;
+  const isTrash = order.wooStatus === 'trash';
+  const sc = isTrash ? { bg: '#fee2e2', color: '#991b1b', accent: '#dc2626' } : (STATUS_STYLE[order.status] ?? STATUS_STYLE.paid);
+  const displayStatus = isTrash ? 'Trash' : (STATUS_LABEL[order.status] ?? order.status);
+  const currentParcel = order.pathaoStatus || 'Not Booked';
+  const hasCustomParcel = !(PARCEL_STATUSES as readonly string[]).includes(currentParcel);
   return (
     <>
       <button
@@ -191,16 +198,71 @@ function OrderDetailPanel({
           {/* Pathao */}
           <div style={{ borderTop: '1px solid #f0f2f5', paddingTop: 16, marginBottom: 16 }}>
             <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>Pathao Courier</div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
-                <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 3 }}>Status</div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 600, color: pathaoStatusColor(order.pathaoStatus) }}>
-                  {order.pathaoStatus || 'Not Booked'}
-                </div>
+                <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>Parcel Status</div>
+                <select
+                  value={currentParcel}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === '__clear__') onClearPathao(order);
+                    else onPathaoStatusChange(order, v);
+                  }}
+                  style={{
+                    width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid #d1d5db',
+                    fontSize: '0.82rem', fontWeight: 700, color: parcelStatusColor(currentParcel), background: '#fff',
+                  }}
+                >
+                  {hasCustomParcel && <option value={currentParcel}>{currentParcel}</option>}
+                  {PARCEL_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  {order.pathaoConsignment && <option value="__clear__">✕ Clear booking</option>}
+                </select>
               </div>
               <div>
-                <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 3 }}>Consignment ID</div>
+                <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>Consignment ID</div>
                 <div style={{ fontSize: '0.82rem', fontFamily: 'monospace', color: '#374151' }}>{order.pathaoConsignment || '—'}</div>
+              </div>
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>Order Status</div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {!isTrash && (
+                  <select
+                    value={order.status}
+                    onChange={(e) => onStatusChange(order, e.target.value as OrderStatus)}
+                    style={{
+                      flex: 1, padding: '6px 8px', borderRadius: 6, border: '1px solid #d1d5db',
+                      fontSize: '0.82rem', fontWeight: 700, color: sc.color, background: sc.bg,
+                    }}
+                  >
+                    {ORDER_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+                  </select>
+                )}
+                {isTrash ? (
+                  <button
+                    type="button"
+                    onClick={() => { onRestore(order); onClose(); }}
+                    style={{
+                      flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                      background: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1',
+                      borderRadius: 6, padding: '7px 12px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer',
+                    }}
+                  >
+                    <Undo2 size={13} /> Restore from Trash
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => { onTrash(order); onClose(); }}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 5,
+                      background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca',
+                      borderRadius: 6, padding: '6px 10px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer',
+                    }}
+                  >
+                    <Trash2 size={13} /> Move to Trash
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -452,9 +514,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
     fetchOrders(p);
   };
 
-  /* ── Status change ──────────────────────────────────────────────────────── */
+  /* ── Status, parcel status, & trash actions ─────────────────────────────── */
   const handleStatusChange = useCallback(async (order: CommerceOrder, newStatus: OrderStatus) => {
     setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, status: newStatus } : o));
+    setDetailOrder((cur) => cur && cur.id === order.id ? { ...cur, status: newStatus } : cur);
     try {
       const res = await fetch(`/api/orders/${order.wooId}`, {
         method: 'PATCH',
@@ -463,11 +526,117 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
       });
       if (!res.ok) {
         setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, status: order.status } : o));
+        setDetailOrder((cur) => cur && cur.id === order.id ? { ...cur, status: order.status } : cur);
       }
     } catch {
       setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, status: order.status } : o));
+      setDetailOrder((cur) => cur && cur.id === order.id ? { ...cur, status: order.status } : cur);
     }
   }, []);
+
+  const handlePathaoStatusChange = useCallback(async (order: CommerceOrder, newPathaoStatus: string) => {
+    setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, pathaoStatus: newPathaoStatus } : o));
+    setDetailOrder((cur) => cur && cur.id === order.id ? { ...cur, pathaoStatus: newPathaoStatus } : cur);
+    try {
+      const res = await fetch(`/api/orders/${order.wooId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pathaoStatus: newPathaoStatus }),
+      });
+      if (!res.ok) {
+        setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, pathaoStatus: order.pathaoStatus } : o));
+      }
+    } catch {
+      setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, pathaoStatus: order.pathaoStatus } : o));
+    }
+  }, []);
+
+  const handleClearPathao = useCallback(async (order: CommerceOrder) => {
+    setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, pathaoStatus: 'Not Booked', pathaoConsignment: '' } : o));
+    setDetailOrder((cur) => cur && cur.id === order.id ? { ...cur, pathaoStatus: 'Not Booked', pathaoConsignment: '' } : cur);
+    try {
+      const res = await fetch(`/api/orders/${order.wooId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clearPathao: true }),
+      });
+      if (!res.ok) await fetchOrders(page);
+    } catch {
+      await fetchOrders(page);
+    }
+  }, [fetchOrders, page]);
+
+  const handleTrashOrder = useCallback(async (order: CommerceOrder) => {
+    setBookingState('loading');
+    setBookingMsg(`Moving ${order.id} to Trash…`);
+    try {
+      const res = await fetch(`/api/orders/${order.wooId}`, { method: 'DELETE' });
+      const json = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Failed to move to Trash');
+      setSelectedOrders((prev) => prev.filter((x) => x !== order.id));
+      setBookingState('done');
+      setBookingMsg(`${order.id} moved to Trash.`);
+      await fetchOrders(page);
+    } catch (err) {
+      setBookingState('error');
+      setBookingMsg(err instanceof Error ? err.message : 'Failed to move to Trash');
+    }
+  }, [fetchOrders, page]);
+
+  const handleRestoreOrder = useCallback(async (order: CommerceOrder) => {
+    setBookingState('loading');
+    setBookingMsg(`Restoring ${order.id}…`);
+    try {
+      const res = await fetch(`/api/orders/${order.wooId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'paid' }),
+      });
+      const json = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Failed to restore order');
+      setSelectedOrders((prev) => prev.filter((x) => x !== order.id));
+      setBookingState('done');
+      setBookingMsg(`${order.id} restored to Processing.`);
+      await fetchOrders(page);
+    } catch (err) {
+      setBookingState('error');
+      setBookingMsg(err instanceof Error ? err.message : 'Failed to restore order');
+    }
+  }, [fetchOrders, page]);
+
+  const handleBulkTrash = useCallback(async () => {
+    if (!selectedOrders.length) return;
+    const targets = orders.filter((o) => selectedOrders.includes(o.id));
+    setBookingState('loading');
+    setBookingMsg(`Moving ${targets.length} order(s) to Trash…`);
+    const results = await Promise.allSettled(
+      targets.map((o) => fetch(`/api/orders/${o.wooId}`, { method: 'DELETE' }).then((r) => { if (!r.ok) throw new Error(`Failed on ${o.id}`); })),
+    );
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    setSelectedOrders([]);
+    setBookingState(failed ? 'error' : 'done');
+    setBookingMsg(failed ? `Moved ${targets.length - failed} to Trash (${failed} failed).` : `Moved ${targets.length} order(s) to Trash.`);
+    await fetchOrders(page);
+  }, [orders, selectedOrders, fetchOrders, page]);
+
+  const handleBulkRestore = useCallback(async () => {
+    if (!selectedOrders.length) return;
+    const targets = orders.filter((o) => selectedOrders.includes(o.id));
+    setBookingState('loading');
+    setBookingMsg(`Restoring ${targets.length} order(s)…`);
+    const results = await Promise.allSettled(
+      targets.map((o) => fetch(`/api/orders/${o.wooId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'paid' }),
+      }).then((r) => { if (!r.ok) throw new Error(`Failed on ${o.id}`); })),
+    );
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    setSelectedOrders([]);
+    setBookingState(failed ? 'error' : 'done');
+    setBookingMsg(failed ? `Restored ${targets.length - failed} (${failed} failed).` : `Restored ${targets.length} order(s) to Processing.`);
+    await fetchOrders(page);
+  }, [orders, selectedOrders, fetchOrders, page]);
 
   /* ── Pathao bulk booking ─────────────────────────────────────────────────── */
   const handleBulkSendPathao = useCallback(async () => {
@@ -567,10 +736,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
           onClick={() => applyFilter('completed')}
         />
         <KpiCard
-          label="Returned / cancelled" icon={RotateCcw}
+          label="Returned" icon={RotateCcw}
           value={counts ? counts.returned.toLocaleString() : '—'}
           tone={returnRate != null && returnRate >= 25 ? 'bad' : undefined}
-          sub={returnRate != null ? `${returnRate.toFixed(1)}% of closed orders` : undefined}
+          sub={counts ? `${counts.cancelled.toLocaleString()} cancelled` + (returnRate != null ? ` · ${returnRate.toFixed(1)}% return rate` : '') : undefined}
           onClick={() => applyFilter('returned')}
         />
       </div>
@@ -681,6 +850,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
               }
               onOrderClick={setDetailOrder}
               onStatusChange={handleStatusChange}
+              onPathaoStatusChange={handlePathaoStatusChange}
+              onClearPathao={handleClearPathao}
+              onTrashOrder={handleTrashOrder}
+              onRestoreOrder={handleRestoreOrder}
             />
           </div>
         )}
@@ -693,7 +866,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
           }}>
             <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
               Showing {(page - 1) * PER_PAGE + 1}–{Math.min(page * PER_PAGE, total)} of <strong>{total.toLocaleString()}</strong>
-              {activeFilter !== 'all' && <> {STATUS_LABEL[activeFilter].toLowerCase()}</>} orders
+              {activeFilter !== 'all' && <> {activeFilter === 'trash' ? 'trashed' : STATUS_LABEL[activeFilter].toLowerCase()}</>} orders
               {searchRef.current && <> matching “{searchRef.current}”</>}
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -742,15 +915,38 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
           <span style={{ fontSize: '0.875rem' }}>
             <strong>{selectedOrders.length}</strong> selected · ৳{totalPayable.toLocaleString()}
           </span>
-          <button
-            type="button"
-            onClick={handleBulkSendPathao}
-            disabled={bookingState === 'loading'}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 16px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingState === 'loading' ? 'not-allowed' : 'pointer' }}
-          >
-            <Send size={13} />
-            {bookingState === 'loading' ? 'Booking…' : 'Book with Pathao'}
-          </button>
+          {activeFilter === 'trash' ? (
+            <button
+              type="button"
+              onClick={handleBulkRestore}
+              disabled={bookingState === 'loading'}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#16a34a', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 16px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingState === 'loading' ? 'not-allowed' : 'pointer' }}
+            >
+              <Undo2 size={13} />
+              Restore to Processing
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={handleBulkSendPathao}
+                disabled={bookingState === 'loading'}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 16px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingState === 'loading' ? 'not-allowed' : 'pointer' }}
+              >
+                <Send size={13} />
+                {bookingState === 'loading' ? 'Booking…' : 'Book with Pathao'}
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkTrash}
+                disabled={bookingState === 'loading'}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingState === 'loading' ? 'not-allowed' : 'pointer' }}
+              >
+                <Trash2 size={13} />
+                Trash
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setSelectedOrders([])}
@@ -766,6 +962,11 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
           order={detailOrder}
           onClose={() => setDetailOrder(null)}
           onBook={handleBookSingle}
+          onStatusChange={handleStatusChange}
+          onPathaoStatusChange={handlePathaoStatusChange}
+          onClearPathao={handleClearPathao}
+          onTrash={handleTrashOrder}
+          onRestore={handleRestoreOrder}
           stores={pathaoStores}
           selectedStoreId={selectedStoreId}
           onStoreChange={setSelectedStoreId}

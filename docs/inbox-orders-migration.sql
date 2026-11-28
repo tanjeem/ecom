@@ -9,7 +9,7 @@ create table if not exists inbox_order_drafts (
   details_at timestamptz,                         -- when the customer sent their phone number
   fb_name text,
   chat_link text,
-  status text not null default 'pending' check (status in ('pending', 'confirming', 'confirmed', 'skipped')),
+  status text not null default 'pending' check (status in ('pending', 'confirming', 'confirmed', 'skipped', 'cancelled', 'trash')),
   edited boolean not null default false,          -- edited drafts are never overwritten by a re-scan
   name text,
   phone text,
@@ -45,3 +45,8 @@ create index if not exists inbox_order_drafts_consignment on inbox_order_drafts 
 -- v3: exchange orders (stock deducted without adding product price) & custom COD total override
 alter table inbox_order_drafts add column if not exists order_type text not null default 'new' check (order_type in ('new', 'exchange'));
 alter table inbox_order_drafts add column if not exists custom_total numeric;
+
+-- v4: allow cancelled and trash statuses on inbox orders
+alter table inbox_order_drafts drop constraint if exists inbox_order_drafts_status_check;
+alter table inbox_order_drafts add constraint inbox_order_drafts_status_check
+  check (status in ('pending', 'confirming', 'confirmed', 'skipped', 'cancelled', 'trash'));

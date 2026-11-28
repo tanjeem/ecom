@@ -1,5 +1,5 @@
-// "paid" is WooCommerce processing/pending; "returned" covers refunded, cancelled and failed
-export type OrderStatus = "paid" | "packed" | "dispatched" | "hold" | "returned" | "completed";
+// "paid" is WooCommerce processing/pending; "returned" covers refunded and failed; "cancelled" is cancelled
+export type OrderStatus = "paid" | "packed" | "dispatched" | "hold" | "returned" | "cancelled" | "completed";
 
 export type CommerceOrder = {
   id: string;
@@ -11,6 +11,7 @@ export type CommerceOrder = {
   items: string;
   payment: string;
   status: OrderStatus;
+  wooStatus?: string;
   courier: string;
   pathaoStatus: string;
   pathaoConsignment: string;

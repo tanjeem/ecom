@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
         const d = (days[r.order_date] ??= { pending: 0, confirmed: 0, skipped: 0 });
         if (r.status === 'confirmed') d.confirmed++;
         else if (r.status === 'skipped') d.skipped++;
-        else d.pending++;
+        else if (r.status === 'pending' || r.status === 'confirming') d.pending++;
       }
       return NextResponse.json({ today: dhakaDay(new Date().toISOString()), days, wooAdmin });
     }
@@ -32,8 +32,8 @@ export async function GET(req: NextRequest) {
       const [{ data, error }, catalog] = await Promise.all([
         supabaseAdmin.from(DRAFTS)
           .select('*')
-          .eq('status', 'confirmed')
-          .order('confirmed_at', { ascending: false })
+          .in('status', ['confirmed', 'cancelled', 'trash'])
+          .order('confirmed_at', { ascending: false, nullsFirst: false })
           .limit(300),
         loadInboxCatalog().catch(() => []),
       ]);
