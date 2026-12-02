@@ -1,5 +1,6 @@
 import type { CommerceOrder, InboxOrderInput, OrderStatus } from "@/lib/types/commerce";
 import { hasEnv, requiredWooEnv } from "./env";
+import type { WooPricingOrder } from "@/lib/orders/priceEdit";
 
 type WooMeta = {
   key: string;
@@ -1013,4 +1014,23 @@ export async function createWooProduct(input: NewProductInput): Promise<{ id: nu
     return { id: product.id, link: product.permalink, warning: `${failed.length} size(s) couldn’t be created (${failed[0].error!.message}), so it was saved as a draft. Fix it in WooCommerce.` };
   }
   return { id: product.id, link: product.permalink };
+}
+
+// ─── order prices ────────────────────────────────────────────────────────────
+
+const PRICING_FIELDS = "id,status,total,total_tax,line_items,shipping_lines,fee_lines,meta_data";
+
+/** An order with the fields needed to show and change its prices. */
+export async function getWooOrderForPricing(wooId: number): Promise<WooPricingOrder> {
+  return wooFetch<WooPricingOrder>(`/orders/${wooId}?_fields=${PRICING_FIELDS}`);
+}
+
+/** Apply a price change; WooCommerce recalculates the total. Returns the order as saved. */
+export async function putWooOrderPrices(wooId: number, payload: Record<string, unknown>): Promise<WooPricingOrder> {
+  return wooFetch<WooPricingOrder>(`/orders/${wooId}?_fields=${PRICING_FIELDS}`, { method: "PUT", body: JSON.stringify(payload) });
+}
+
+/** A private note in the order's history (never emailed to the customer). */
+export async function addWooOrderNote(wooId: number, note: string): Promise<void> {
+  await wooFetch(`/orders/${wooId}/notes`, { method: "POST", body: JSON.stringify({ note, customer_note: false }) });
 }

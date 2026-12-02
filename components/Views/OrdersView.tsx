@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { RefreshCw, Download, Send, X, ChevronLeft, ChevronRight, PackageCheck, Truck, CheckCircle2, RotateCcw, Trash2, Undo2 } from 'lucide-react';
+import { RefreshCw, Download, Send, X, ChevronLeft, ChevronRight, PackageCheck, Truck, CheckCircle2, RotateCcw, Trash2, Undo2, Pencil } from 'lucide-react';
+import { PriceEditor } from '@/components/Orders/PriceEditor';
 import { InboxOrderForm, BulkOrderForm, type InboxOrderData } from '@/components/Orders/InboxOrderForm';
 import { OrdersTable } from '@/components/Orders/OrdersTable';
 import { PathaoSyncPanel } from '@/components/Orders/PathaoSyncPanel';
@@ -86,6 +87,7 @@ function OrderDetailPanel({
   onClearPathao,
   onTrash,
   onRestore,
+  onEditPrice,
   stores,
   selectedStoreId,
   onStoreChange,
@@ -98,6 +100,7 @@ function OrderDetailPanel({
   readonly onClearPathao: (order: CommerceOrder) => void;
   readonly onTrash: (order: CommerceOrder) => void;
   readonly onRestore: (order: CommerceOrder) => void;
+  readonly onEditPrice: (order: CommerceOrder) => void;
   readonly stores: PathaoStore[];
   readonly selectedStoreId: number | null;
   readonly onStoreChange: (storeId: number) => void;
@@ -174,7 +177,7 @@ function OrderDetailPanel({
           <DetailRow label="Payment" value={order.payment} />
 
           {/* Financials */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0, marginBottom: 16 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 0, marginBottom: 16, alignItems: 'start' }}>
             <div>
               <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 3 }}>COD Amount</div>
               <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#111827' }}>৳{(order.payable || 0).toLocaleString()}</div>
@@ -184,6 +187,13 @@ function OrderDetailPanel({
                 <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 3 }}>Delivery Fee</div>
                 <div style={{ fontSize: '0.9rem', color: '#374151' }}>৳{order.deliveryFee.toLocaleString()}</div>
               </div>
+            )}
+            {!isTrash && (
+              <button type="button" onClick={() => onEditPrice(order)}
+                style={{ gridColumn: 3, gridRow: 1, display: 'inline-flex', alignItems: 'center', gap: 5, background: '#fff', color: '#111827', border: '1px solid #d1d5db',
+                  borderRadius: 6, padding: '6px 10px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}>
+                <Pencil size={12} /> Edit price
+              </button>
             )}
           </div>
 
@@ -406,6 +416,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
   const [counts, setCounts]               = useState<StatusCounts | null>(null);
   const [activeFilter, setActiveFilter]   = useState<FilterType>('all');
   const [detailOrder, setDetailOrder]     = useState<CommerceOrder | null>(null);
+  const [priceOrder, setPriceOrder]       = useState<CommerceOrder | null>(null);
   const [viewMode, setViewMode]           = useState<'list' | 'new-order'>(() =>
     newOrderSignal > handledNewOrderSignal ? 'new-order' : 'list');
 
@@ -967,9 +978,24 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
           onClearPathao={handleClearPathao}
           onTrash={handleTrashOrder}
           onRestore={handleRestoreOrder}
+          onEditPrice={setPriceOrder}
           stores={pathaoStores}
           selectedStoreId={selectedStoreId}
           onStoreChange={setSelectedStoreId}
+        />
+      )}
+      {priceOrder && (
+        <PriceEditor
+          orderId={priceOrder.id}
+          wooId={priceOrder.wooId}
+          onClose={() => setPriceOrder(null)}
+          onSaved={async (msg, total) => {
+            setPriceOrder(null);
+            setDetailOrder((cur) => cur && cur.id === priceOrder.id ? { ...cur, total, payable: total } : cur);
+            setBookingState('done');
+            setBookingMsg(msg);
+            await fetchOrders(page);
+          }}
         />
       )}
       </>}
