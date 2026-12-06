@@ -66,6 +66,8 @@ export function dhakaDayStart(day: string): Date {
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MONTH_RE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 
+const MAX_FUTURE_LABEL_MS = 30 * 24 * 3600_000;
+
 function pickYear(month: number, day: number, sentAt: string): string | null {
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   const sent = new Date(sentAt).getTime();
@@ -74,6 +76,7 @@ function pickYear(month: number, day: number, sentAt: string): string | null {
   for (const year of [y - 1, y, y + 1]) {
     const d = new Date(Date.UTC(year, month - 1, day));
     if (d.getUTCMonth() !== month - 1) continue;   // e.g. 31 Nov
+    if (d.getTime() - sent > MAX_FUTURE_LABEL_MS) continue;
     const gap = Math.abs(d.getTime() - sent);
     if (gap < bestGap) { bestGap = gap; best = d.toISOString().slice(0, 10); }
   }

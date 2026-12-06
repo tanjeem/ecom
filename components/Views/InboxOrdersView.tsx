@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MessageCircle, RefreshCw, Loader2, ExternalLink, CheckCircle, AlertTriangle,
-  Trash2, Plus, Undo2, Save, Search, CalendarDays, X, Truck, Package, PackageCheck, Clock, Coins, Send,
+  Trash2, Plus, Undo2, Save, Search, X, Truck, Package, PackageCheck, Clock,
+  Coins, Send, ChevronLeft,
 } from 'lucide-react';
 import { KpiCard, Segmented, LoadingState, EmptyState } from '@/components/Finance/ui';
 import { PARCEL_STATUSES, parcelStatusColor } from '@/lib/orderStatus';
@@ -25,7 +26,6 @@ type Draft = {
   confirmed_by: string | null; confirmed_at: string | null; updated_at: string;
 };
 type PathaoStore = { storeId: number; storeName: string; isDefaultStore: boolean };
-type DaySummary = Record<string, { pending: number; confirmed: number; skipped: number }>;
 type ChatSummary = {
   id: string; platform: 'messenger' | 'instagram'; fbName: string; link: string; updatedAt: string; lastMessage: string; lastFromPage: boolean;
   chosenDate: string | null; orderDate: string | null; name: string; phone: string; address: string; products: string[];
@@ -35,8 +35,10 @@ type ChatInspection = {
   id: string; orderDate: string | null; name: string; phone: string; address: string; products: string[];
   draftStatus: Draft['status'] | null;
 };
+type ConfirmedFilter = 'all' | 'ready' | 'booked' | 'exchange' | 'cancelled' | 'trash';
+type QueueFilter = 'all' | 'ready' | 'incomplete' | 'skipped';
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// ── Shared styling & helpers ─────────────────────────────────────────────────
 
 const C = { ink: '#0f172a', muted: '#64748b', line: '#e2e7ee', blue: '#2563eb', green: '#16864d', amber: '#b46a08', red: '#c23a3a' };
 const CTRL: React.CSSProperties = { height: 34, minHeight: 34, padding: '0 12px', fontSize: '0.8rem', borderRadius: 8, gap: 6 };
@@ -49,7 +51,7 @@ const SURFACE: React.CSSProperties = {
   background: '#fff', border: '1px solid #e2e7ee', borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
 };
 const input: React.CSSProperties = { width: '100%', padding: '7px 10px', border: '1px solid #d9dee6', borderRadius: 8, fontSize: '0.83rem', fontFamily: 'inherit', boxSizing: 'border-box', background: '#fff' };
-const label: React.CSSProperties = { fontSize: '0.7rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 4 };
+const label: React.CSSProperties = { fontSize: '0.68rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 4 };
 const btn = (bg: string, fg = '#fff', border = bg): React.CSSProperties => ({
   display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 13px', borderRadius: 8, border: `1px solid ${border}`,
   background: bg, color: fg, fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap',
@@ -57,23 +59,40 @@ const btn = (bg: string, fg = '#fff', border = bg): React.CSSProperties => ({
 
 const dhakaTime = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
-const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', weekday: 'short' });
+const shortDayLabel = (d: string, today: string) => {
+  if (!d) return '';
+  if (today && d === today) return 'Today';
+  if (today && d === shiftDay(today, -1)) return 'Yesterday';
+  return new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+};
 const shiftDay = (d: string, n: number) => new Date(new Date(`${d}T00:00:00Z`).getTime() + n * 864e5).toISOString().slice(0, 10);
 const money = (n: number) => `৳${Math.round(n).toLocaleString()}`;
 
 function problems(d: { name: string; phone: string; address: string; delivery: number; orderType: 'new' | 'exchange'; customTotal: string; items: Line[] }, catalog: Product[]): string | null {
-  if (!d.name.trim()) return 'Add the customer name';
-  if (!/^01[3-9]\d{8}$/.test(d.phone.replace(/\D/g, '').replace(/^880?(?=1)/, '0'))) return 'Phone must be 11 digits starting with 01';
-  if (!d.address.trim()) return 'Add the address';
+  if (!d.name.trim()) return 'Add customer name';
+  if (!/^01[3-9]\d{8}$/.test(d.phone.replace(/\D/g, '').replace(/^880?(?=1)/, '0'))) return 'Add 11-digit phone';
+  if (!d.address.trim()) return 'Add address';
   const hasCustom = d.customTotal.trim() !== '' && Number.isFinite(Number(d.customTotal)) && Number(d.customTotal) >= 0;
-  if (d.orderType !== 'exchange' && !hasCustom && !d.delivery) return 'Choose the delivery charge';
+  if (d.orderType !== 'exchange' && !hasCustom && !d.delivery) return 'Choose delivery charge';
   if (!d.items.length) return 'Add a product';
   for (const i of d.items) {
-    if (!i.productId) return 'Pick the product from the list';
+    if (!i.productId) return 'Pick product';
     const p = catalog.find((x) => x.id === i.productId);
-    if (p?.variations.length && !i.variationId) return `Pick a size for ${p.name}`;
+    if (p?.variations.length && !i.variationId) return `Pick size for ${p.name.split('|')[0].trim()}`;
   }
   return null;
+}
+
+function draftBlocker(d: Draft, catalog: Product[]): string | null {
+  return problems({
+    name: d.name ?? '',
+    phone: d.phone ?? '',
+    address: d.address ?? '',
+    delivery: Number(d.delivery_charge) || 0,
+    orderType: d.order_type === 'exchange' ? 'exchange' : 'new',
+    customTotal: d.custom_total !== null && d.custom_total !== undefined ? String(d.custom_total) : '',
+    items: d.items ?? [],
+  }, catalog);
 }
 
 function draftCod(d: Pick<Draft, 'items' | 'delivery_charge' | 'order_type' | 'custom_total'>): number {
@@ -89,35 +108,37 @@ function draftCod(d: Pick<Draft, 'items' | 'delivery_charge' | 'order_type' | 'c
 function resolveLineDisplay(line: Line, catalog: Product[]) {
   const raw = (line.product || '').trim();
   const suffix = raw.match(/\s+-\s+([A-Za-z0-9]{1,5})$/);
-  const size = (line.size || suffix?.[1] || '').toUpperCase() || undefined;
-  const name = suffix && size && suffix[1].toUpperCase() === size ? raw.slice(0, suffix.index).trim() : raw;
-  const match = (line.productId ? catalog.find((p) => p.id === line.productId) : undefined)
-    ?? catalog.find((p) => p.name.toLowerCase() === name.toLowerCase());
-  return { name: name || 'Product', size, qty: Math.max(1, Number(line.qty) || 1), image: match?.image || null };
+  const size = (line.size || suffix?.[1] || '').toUpperCase();
+  const cleanName = suffix && size && suffix[1].toUpperCase() === size
+    ? raw.slice(0, suffix.index).trim()
+    : raw;
+  const product = catalog.find((p) => p.id === line.productId)
+    ?? catalog.find((p) => cleanName && p.name.toLowerCase() === cleanName.toLowerCase());
+  return { name: cleanName || product?.name || 'Product', size, qty: Number(line.qty || 1), image: product?.image ?? null };
 }
 
 function InboxOrderItems({ items, catalog }: { items: Line[]; catalog: Product[] }) {
-  if (!items.length) return <span style={{ color: C.muted, fontSize: '0.78rem' }}>—</span>;
+  if (!items.length) return <span style={{ fontSize: '0.78rem', color: C.muted }}>No items</span>;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 210 }}>
-      {items.map((line, i) => {
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 200 }}>
+      {items.map((line, idx) => {
         const { name, size, qty, image } = resolveLineDisplay(line, catalog);
         return (
-          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {image ? (
-              <img src={image} alt={name} style={{ width: 38, height: 38, objectFit: 'cover', borderRadius: 6, border: '1px solid #e2e8f0', flexShrink: 0, background: '#f8fafc' }} />
+              <img src={image} alt={name} style={{ width: 34, height: 34, objectFit: 'cover', borderRadius: 6, border: `1px solid ${C.line}`, flexShrink: 0, background: '#f8fafc' }} />
             ) : (
-              <div style={{ width: 38, height: 38, borderRadius: 6, border: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: '#94a3b8' }}>
-                <Package size={15} />
+              <div style={{ width: 34, height: 34, borderRadius: 6, border: `1px solid ${C.line}`, background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: '#94a3b8' }}>
+                <Package size={14} />
               </div>
             )}
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#1e293b', lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={name}>
+              <div style={{ fontSize: '0.79rem', fontWeight: 600, color: C.ink, lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={name}>
                 {name}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
                 {size && (
-                  <span style={{ fontSize: '0.67rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#f1f5f9', color: '#334155', border: '1px solid #e2e8f0' }}>
+                  <span style={{ fontSize: '0.67rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#f1f5f9', color: '#334155', border: `1px solid ${C.line}` }}>
                     {size}
                   </span>
                 )}
@@ -137,6 +158,15 @@ function InboxOrderItems({ items, catalog }: { items: Line[]; catalog: Product[]
   );
 }
 
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { data, status: res.status });
+  return data as T;
+}
+
+// ── Tab 1: Confirmed Inbox Orders ────────────────────────────────────────────
+
 const INBOX_ORDER_STATUS_STYLE: Record<'confirmed' | 'cancelled' | 'trash', { label: string; bg: string; color: string }> = {
   confirmed: { label: 'Confirmed', bg: '#dcfce7', color: '#166534' },
   cancelled: { label: 'Cancelled', bg: '#f1f5f9', color: '#475569' },
@@ -144,10 +174,11 @@ const INBOX_ORDER_STATUS_STYLE: Record<'confirmed' | 'cancelled' | 'trash', { la
 };
 
 function ConfirmedOrdersTable({
-  orders, catalog, selected, onToggle, onToggleAll, onBookOne, onStatusChange, onPathaoStatusChange, onClearPathao, busyId, showDate, onJumpDay,
+  orders, catalog, today, selected, onToggle, onToggleAll, onBookOne, onStatusChange, onPathaoStatusChange, onClearPathao, busyId,
 }: {
   orders: Draft[];
   catalog: Product[];
+  today: string;
   selected: string[];
   onToggle: (id: string) => void;
   onToggleAll: (ids: string[]) => void;
@@ -156,8 +187,6 @@ function ConfirmedOrdersTable({
   onPathaoStatusChange: (id: string, pathaoStatus: string) => void;
   onClearPathao: (id: string) => void;
   busyId: string | null;
-  showDate?: boolean;
-  onJumpDay?: (day: string) => void;
 }) {
   const allIds = orders.map((d) => d.id);
   const allSelected = allIds.length > 0 && allIds.every((id) => selected.includes(id));
@@ -256,7 +285,7 @@ function ConfirmedOrdersTable({
 
   return (
     <>
-      <div className="ibx-mobile-cards" style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 12, overflow: 'hidden' }}>
+      <div className="ibx-mobile-cards" style={{ ...SURFACE, overflow: 'hidden' }}>
         {orders.map((d) => {
           const cod = draftCod(d);
           const isSel = selected.includes(d.id);
@@ -279,7 +308,7 @@ function ConfirmedOrdersTable({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {statusSelect(d)}
                   <span style={{ fontSize: '0.71rem', color: d.stock_deducted ? C.green : C.muted, fontWeight: 600 }}>
-                    {d.stock_deducted ? 'Stock deducted' : 'Stock untouched'}{showDate ? ` · ${dayLabel(d.order_date)}` : ''}
+                    {d.stock_deducted ? 'Stock deducted' : 'Stock untouched'} · {shortDayLabel(d.order_date, today)}
                   </span>
                 </div>
                 {parcelControl(d)}
@@ -289,8 +318,8 @@ function ConfirmedOrdersTable({
         })}
       </div>
 
-      <div className="table-wrap ibx-desktop-table" style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)', overflowX: 'auto' }}>
-        <table style={{ width: '100%', minWidth: 1120, borderCollapse: 'collapse' }}>
+      <div className="table-wrap ibx-desktop-table" style={{ ...SURFACE, overflowX: 'auto' }}>
+        <table style={{ width: '100%', minWidth: 1080, borderCollapse: 'collapse' }}>
           <thead>
             <tr>
               <th style={{ width: 38, padding: '10px 12px' }}>
@@ -326,12 +355,7 @@ function ConfirmedOrdersTable({
                       )}
                     </div>
                     <div style={{ fontSize: '0.72rem', color: C.muted, marginTop: 2 }}>
-                      {showDate && onJumpDay ? (
-                        <button type="button" onClick={() => onJumpDay(d.order_date)}
-                          style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', color: C.blue, fontSize: '0.72rem', fontWeight: 600, fontFamily: 'inherit' }}>
-                          {dayLabel(d.order_date)}
-                        </button>
-                      ) : (d.confirmed_at ? dhakaTime(d.confirmed_at) : '')}
+                      {shortDayLabel(d.order_date, today)}
                     </div>
                   </td>
                   <td style={{ padding: '10px 12px', verticalAlign: 'middle', maxWidth: 180 }}>
@@ -372,633 +396,8 @@ function ConfirmedOrdersTable({
   );
 }
 
-async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { data, status: res.status });
-  return data as T;
-}
-
-// ── Putting a chat on a date (the app's version of a Business Suite date label) ─
-
-async function setChatDate(conversationId: string, date: string | null) {
-  return api<{ draft: Draft | null; day: string | null }>('/api/inbox-orders/chats', {
-    method: 'POST', body: JSON.stringify({ conversationId, date }),
-  });
-}
-
-function DateSetter({ conversationId, current, today, onSet, compact = false, canClear = true }: {
-  conversationId: string; current: string | null; today: string; compact?: boolean; canClear?: boolean;
-  onSet: (r: { draft: Draft | null; day: string | null }, chosen: string | null) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const set = async (date: string | null) => {
-    setBusy(true); setError('');
-    try { onSet(await setChatDate(conversationId, date), date); }
-    catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  };
-  const chip = (d: string, t: string) => (
-    <button type="button" disabled={busy} onClick={() => set(d)}
-      style={{ ...btn(current === d ? '#ede9fe' : '#fff', current === d ? '#5b21b6' : C.ink, current === d ? '#c4b5fd' : C.line), padding: '4px 9px', fontSize: '0.76rem', fontWeight: current === d ? 700 : 500 }}>
-      {t}
-    </button>
-  );
-  return (
-    <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
-      {busy ? <Loader2 size={14} className="spin" color={C.muted} /> : <CalendarDays size={14} color="#5b21b6" />}
-      {!compact && today && chip(today, 'Today')}
-      {!compact && today && chip(shiftDay(today, 1), 'Tomorrow')}
-      <input type="date" value={current ?? ''} disabled={busy} aria-label="Order date"
-        onChange={(e) => e.target.value && set(e.target.value)}
-        style={{ ...input, width: 'auto', padding: '3px 6px', fontSize: '0.78rem', borderColor: current ? '#c4b5fd' : '#d9dee6' }} />
-      {current && canClear && (
-        <button type="button" disabled={busy} onClick={() => set(null)} title="Take the date off" aria-label="Take the date off"
-          style={{ border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2, display: 'inline-flex' }}>
-          <X size={14} />
-        </button>
-      )}
-      {error && <span style={{ fontSize: '0.75rem', color: C.red, width: '100%' }}>{error}</span>}
-    </div>
-  );
-}
-
-// ── Product picker ───────────────────────────────────────────────────────────
-
-function ProductPicker({ catalog, value, onPick }: { catalog: Product[]; value?: number; onPick: (p: Product) => void }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
-  const wrap = useRef<HTMLDivElement>(null);
-  const current = catalog.find((p) => p.id === value);
-  useEffect(() => {
-    const close = (e: MouseEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, []);
-  const hits = catalog.filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase()));
-  return (
-    <div ref={wrap} style={{ position: 'relative' }}>
-      <button type="button" onClick={() => setOpen((o) => !o)}
-        style={{ ...input, display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left', cursor: 'pointer', borderColor: current ? '#d9dee6' : '#f0b5b5', minHeight: 38 }}>
-        {current?.image && <img src={current.image} alt="" style={{ width: 26, height: 26, objectFit: 'cover', borderRadius: 4 }} />}
-        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: current ? C.ink : C.red }}>
-          {current ? current.name : 'Pick product…'}
-        </span>
-        <Search size={13} color="#9ca3af" />
-      </button>
-      {open && (
-        <div style={{ position: 'absolute', zIndex: 50, top: '100%', left: 0, right: 0, minWidth: 260, marginTop: 3, background: '#fff', border: `1px solid ${C.line}`, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.12)' }}>
-          <div style={{ padding: 6, borderBottom: `1px solid ${C.line}` }}>
-            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products…" style={{ ...input, padding: '6px 8px' }} />
-          </div>
-          <div style={{ maxHeight: 280, overflowY: 'auto' }}>
-            {hits.map((p) => (
-              <button key={p.id} type="button" onClick={() => { onPick(p); setOpen(false); setQ(''); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '6px 10px', border: 'none', background: p.id === value ? '#eef4ff' : 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', opacity: p.inStock ? 1 : 0.55 }}>
-                {p.image ? <img src={p.image} alt="" style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 5, flexShrink: 0 }} /> : <span style={{ width: 40, height: 40, background: '#f1f5f9', borderRadius: 5, flexShrink: 0 }} />}
-                <span style={{ flex: 1, minWidth: 0, fontSize: '0.82rem', fontWeight: 600, color: C.ink }}>
-                  {p.name}{!p.inStock && <span style={{ color: C.red, fontWeight: 500 }}> · sold out</span>}
-                </span>
-                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: C.blue }}>{money(p.price)}</span>
-              </button>
-            ))}
-            {!hits.length && <div style={{ padding: 12, fontSize: '0.8rem', color: C.muted }}>No product matches “{q}”.</div>}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ── Chat excerpt ─────────────────────────────────────────────────────────────
-
-function ChatExcerpt({ messages, detailsAt }: { messages: Msg[]; detailsAt: string | null }) {
-  const box = useRef<HTMLDivElement>(null);
-  const focus = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    // Open scrolled to the message with the phone number
-    if (box.current && focus.current) box.current.scrollTop = Math.max(0, focus.current.offsetTop - box.current.offsetTop - 120);
-  }, []);
-  const focusAt = detailsAt ? new Date(detailsAt).getTime() : NaN;
-  const focusId = messages.find((m) => !m.fromPage && new Date(m.at).getTime() === focusAt)?.id;
-  return (
-    <div ref={box} style={{ maxHeight: 420, overflowY: 'auto', background: '#f6f7f9', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {messages.map((m) => (
-        <div key={m.id} ref={m.id === focusId ? focus : undefined} style={{ alignSelf: m.fromPage ? 'flex-end' : 'flex-start', maxWidth: '85%' }}>
-          {(m.text || m.links.length > 0) && (
-            <div style={{
-              background: m.fromPage ? '#dbe7ff' : '#fff', border: m.id === focusId ? `2px solid ${C.amber}` : `1px solid ${C.line}`,
-              borderRadius: 10, padding: '6px 10px', fontSize: '0.82rem', color: C.ink, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-            }}>
-              {m.text}
-              {m.links.map((l) => (
-                <a key={l.url} href={l.url} target="_blank" rel="noreferrer" style={{ display: 'block', color: C.blue, fontSize: '0.76rem', marginTop: m.text ? 4 : 0 }}>
-                  🔗 {l.name || 'Shared link'}
-                </a>
-              ))}
-            </div>
-          )}
-          {m.images.length > 0 && (
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: m.fromPage ? 'flex-end' : 'flex-start', marginTop: 2 }}>
-              {m.images.map((src) => (
-                <a key={src} href={src} target="_blank" rel="noreferrer">
-                  <img src={src} alt="Photo from the chat" style={{ width: 110, height: 110, objectFit: 'cover', borderRadius: 8, border: `1px solid ${C.line}` }} />
-                </a>
-              ))}
-            </div>
-          )}
-          <div style={{ fontSize: '0.66rem', color: '#9ca3af', textAlign: m.fromPage ? 'right' : 'left', marginTop: 1 }}>
-            {m.fromPage ? 'Page · ' : ''}{dhakaTime(m.at)}
-          </div>
-        </div>
-      ))}
-      {!messages.length && <div style={{ fontSize: '0.8rem', color: C.muted }}>No messages saved for this chat.</div>}
-    </div>
-  );
-}
-
-// ── One draft ────────────────────────────────────────────────────────────────
-
-function DraftCard({ draft, catalog, wooAdmin, today, storeId, selected, onToggleSelect, onChanged, onMoved }: {
-  draft: Draft; catalog: Product[]; wooAdmin: string; today: string; storeId: number | null;
-  selected: boolean; onToggleSelect: (id: string) => void;
-  onChanged: (d: Draft) => void; onMoved: (conversationId: string, d: Draft | null, day: string | null) => void;
-}) {
-  const [name, setName] = useState(draft.name ?? '');
-  const [phone, setPhone] = useState(draft.phone ?? '');
-  const [address, setAddress] = useState(draft.address ?? '');
-  const [city, setCity] = useState(draft.city ?? '');
-  const [email, setEmail] = useState(draft.email ?? '');
-  const [items, setItems] = useState<Line[]>(draft.items?.length ? draft.items : [{ product: '', qty: 1, price: 0 }]);
-  const [delivery, setDelivery] = useState<number>(Number(draft.delivery_charge) || 0);
-  const [orderType, setOrderType] = useState<'new' | 'exchange'>(draft.order_type === 'exchange' ? 'exchange' : 'new');
-  const [customTotal, setCustomTotal] = useState<string>(
-    draft.custom_total !== null && draft.custom_total !== undefined ? String(draft.custom_total) : '',
-  );
-  const [busy, setBusy] = useState<'' | 'save' | 'confirm' | 'confirm_pathao' | 'pathao' | 'skip'>('');
-  const [error, setError] = useState('');
-  const [dupAsk, setDupAsk] = useState<'' | 'confirm' | 'confirm_pathao'>('');
-  const [dirty, setDirty] = useState(false);
-  const touch = <T,>(set: (v: T) => void) => (v: T) => { set(v); setDirty(true); setError(''); };
-
-  const customTotalVal = customTotal.trim() === '' ? null : Math.max(0, Math.round(Number(customTotal) || 0));
-  const edits = () => ({ name, phone, address, city, email, items, delivery_charge: delivery, order_type: orderType, custom_total: customTotalVal });
-  const blocker = problems({ name, phone, address, delivery, orderType, customTotal, items }, catalog);
-  const itemsTotal = orderType === 'exchange' ? 0 : items.reduce((s, i) => s + i.price * i.qty, 0);
-  const autoTotal = itemsTotal + delivery;
-  const finalTotal = customTotalVal !== null ? customTotalVal : autoTotal;
-  const photos = draft.excerpt.filter((m) => !m.fromPage).flatMap((m) => m.images).slice(-4);
-
-  const setLine = (idx: number, patch: Partial<Line>) => touch(setItems)(items.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
-  const pickProduct = (idx: number, p: Product) => {
-    const size = items[idx].size?.toUpperCase();
-    const v = size ? p.variations.find((x) => x.size === size) : undefined;
-    setLine(idx, { product: v ? `${p.name} - ${v.size}` : p.name, productId: p.id, variationId: v?.id, size: v?.size ?? size, price: v?.price || p.price });
-  };
-  const pickSize = (idx: number, p: Product, variationId: number) => {
-    const v = p.variations.find((x) => x.id === variationId);
-    if (v) setLine(idx, { product: `${p.name} - ${v.size}`, variationId: v.id, size: v.size, price: v.price || p.price });
-  };
-
-  const run = async (kind: 'save' | 'confirm' | 'confirm_pathao' | 'skip' | 'unskip', allowDuplicate = false) => {
-    setBusy(kind === 'unskip' ? 'skip' : kind); setError('');
-    try {
-      const res = kind === 'confirm' || kind === 'confirm_pathao'
-        ? await api<{ draft: Draft; pathaoError?: string | null }>(`/api/inbox-orders/${draft.id}/confirm`, {
-            method: 'POST',
-            body: JSON.stringify({ ...edits(), allowDuplicate, sendToPathao: kind === 'confirm_pathao', storeId: storeId ?? undefined }),
-          })
-        : await api<{ draft: Draft }>(`/api/inbox-orders/${draft.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify(kind === 'save' ? edits() : kind === 'skip' ? { ...(dirty ? edits() : {}), status: 'skipped' } : { status: 'pending' }),
-          });
-      setDirty(false); setDupAsk('');
-      onChanged(res.draft);
-      if ('pathaoError' in res && res.pathaoError) setError(`Confirmed & stock deducted, but Pathao failed: ${res.pathaoError}`);
-    } catch (e) {
-      const err = e as Error & { data?: { error?: string } };
-      if (err.data?.error === 'duplicate' && (kind === 'confirm' || kind === 'confirm_pathao')) setDupAsk(kind);
-      else setError(err.message);
-    } finally { setBusy(''); }
-  };
-
-  const bookPathao = async () => {
-    setBusy('pathao'); setError('');
-    try {
-      const res = await api<{ drafts: Draft[] }>('/api/inbox-orders/pathao', {
-        method: 'POST',
-        body: JSON.stringify({ ids: [draft.id], storeId: storeId ?? undefined }),
-      });
-      if (res.drafts[0]) onChanged(res.drafts[0]);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally { setBusy(''); }
-  };
-
-  // ── Confirmed / skipped: compact
-  if (draft.status === 'confirmed' || draft.status === 'skipped' || draft.status === 'confirming') {
-    const confirmed = draft.status === 'confirmed';
-    const canBook = confirmed && !draft.pathao_consignment_id;
-    const cod = draftCod(draft);
-    const refLabel = draft.order_number || (draft.woo_order_id ? `#${draft.woo_order_id}` : '');
-    return (
-      <div style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 10, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        {canBook && (
-          <input type="checkbox" checked={selected} onChange={() => onToggleSelect(draft.id)} aria-label="Select for Pathao" style={{ width: 16, height: 16, cursor: 'pointer' }} />
-        )}
-        {confirmed ? <CheckCircle size={18} color={C.green} /> : draft.status === 'confirming' ? <Loader2 size={18} color={C.amber} /> : <Undo2 size={18} color={C.muted} />}
-        <div style={{ flex: 1, minWidth: 220 }}>
-          <div style={{ fontWeight: 700, fontSize: '0.88rem', color: C.ink, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span>{draft.name || draft.fb_name || 'Customer'}</span>
-            <span style={{ fontWeight: 500, color: C.muted }}>· {draft.phone || 'no phone'}</span>
-            {refLabel && <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: '#334155' }}>{refLabel}</span>}
-            {draft.order_type === 'exchange' && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>Exchange</span>}
-            {draft.stock_deducted && <span style={{ fontSize: '0.7rem', fontWeight: 600, padding: '1px 7px', borderRadius: 99, background: '#ecfdf5', color: '#166534' }}>Stock deducted</span>}
-          </div>
-          <div style={{ fontSize: '0.78rem', color: C.muted, marginTop: 2 }}>
-            {confirmed
-              ? <>Confirmed{draft.confirmed_by ? ` by ${draft.confirmed_by}` : ''}{draft.confirmed_at ? `, ${dhakaTime(draft.confirmed_at)}` : ''} · <b>{money(cod)}</b></>
-              : draft.status === 'confirming' ? 'Confirming order — reload in a moment.' : 'Skipped — not an order.'}
-            {' · '}{draft.items.map((i) => `${i.product}${i.qty > 1 ? ` ×${i.qty}` : ''}`).filter(Boolean).join(', ')}
-            {confirmed && draft.address ? ` · ${draft.address}` : ''}
-          </div>
-        </div>
-        {confirmed && draft.pathao_consignment_id && (
-          <span style={{ fontSize: '0.76rem', fontWeight: 700, padding: '5px 10px', borderRadius: 8, background: '#eef4ff', color: C.blue, border: '1px solid #bfdbfe', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <Truck size={13} /> {draft.pathao_status || 'Booked'} · {draft.pathao_consignment_id}
-          </span>
-        )}
-        {canBook && (
-          <button type="button" onClick={bookPathao} disabled={!!busy} style={btn('#e11d48')}>
-            {busy === 'pathao' ? <Loader2 size={13} className="spin" /> : <Truck size={13} />} Send to Pathao
-          </button>
-        )}
-        {confirmed && wooAdmin && draft.woo_order_id && (
-          <a href={`${wooAdmin}/wp-admin/post.php?post=${draft.woo_order_id}&action=edit`} target="_blank" rel="noreferrer" style={{ ...btn('#fff', C.blue, C.line), textDecoration: 'none' }}>
-            Open on website <ExternalLink size={13} />
-          </a>
-        )}
-        {draft.status === 'skipped' && (
-          <button type="button" onClick={() => run('unskip')} disabled={!!busy} style={btn('#fff', C.ink, C.line)}>
-            {busy ? <Loader2 size={13} className="spin" /> : <Undo2 size={13} />} Undo skip
-          </button>
-        )}
-        {error && <div style={{ width: '100%', color: C.red, fontSize: '0.8rem' }}>{error}</div>}
-      </div>
-    );
-  }
-
-  // ── Pending: full review card
-  return (
-    <div className="ibx-card" style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 10, padding: 16 }}>
-      <div className="ibx-card-head" style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <MessageCircle size={18} color={C.blue} />
-        <strong style={{ fontSize: '0.95rem', color: C.ink }}>{draft.fb_name || 'Facebook customer'}</strong>
-        <span style={{ fontSize: '0.75rem', color: C.muted }}>{draft.details_at ? `sent details ${dhakaTime(draft.details_at)}` : ''}</span>
-        {draft.date_source === 'tag' && (
-          <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#ede9fe', color: '#5b21b6' }}>Dated for this day</span>
-        )}
-        <span style={{ flex: 1 }} />
-        <DateSetter compact canClear={draft.date_source === 'tag'} conversationId={draft.conversation_id} current={draft.order_date} today={today}
-          onSet={(r) => onMoved(draft.conversation_id, r.draft, r.day)} />
-        {draft.chat_link && (
-          <a href={draft.chat_link} target="_blank" rel="noreferrer" style={{ fontSize: '0.8rem', color: C.blue, display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
-            Open chat <ExternalLink size={12} />
-          </a>
-        )}
-      </div>
-
-      <div className="ibx-grid">
-        <ChatExcerpt messages={draft.excerpt} detailsAt={draft.details_at} />
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
-          {draft.duplicate_of?.length ? (
-            <div style={{ background: '#fdecec', border: '1px solid #f5c2c2', borderRadius: 8, padding: '8px 10px', fontSize: '0.8rem', color: '#8f1f1f' }}>
-              <b>Possible duplicate:</b> this phone already has website order{draft.duplicate_of.length > 1 ? 's' : ''}{' '}
-              {draft.duplicate_of.map((o, i) => (
-                <span key={o.id}>{i ? ', ' : ''}
-                  {wooAdmin ? <a href={`${wooAdmin}/wp-admin/post.php?post=${o.id}&action=edit`} target="_blank" rel="noreferrer" style={{ color: '#8f1f1f', fontWeight: 700 }}>#{o.id}</a> : <b>#{o.id}</b>}
-                  {' '}({dhakaTime(o.date)}, {o.status}, ৳{o.total})
-                </span>
-              ))}.
-            </div>
-          ) : null}
-          {draft.notes.length > 0 && (
-            <ul style={{ margin: 0, padding: '8px 10px 8px 26px', background: '#fff7e8', border: '1px solid #f3d9a6', borderRadius: 8, fontSize: '0.79rem', color: '#7a4a05' }}>
-              {draft.notes.map((n) => <li key={n}>{n}</li>)}
-            </ul>
-          )}
-
-          <div className="ibx-two">
-            <div><label style={label}>Name</label><input value={name} onChange={(e) => touch(setName)(e.target.value)} style={{ ...input, borderColor: name ? '#d9dee6' : '#f0b5b5' }} /></div>
-            <div><label style={label}>Phone</label><input value={phone} onChange={(e) => touch(setPhone)(e.target.value)} inputMode="tel" style={{ ...input, borderColor: /^01[3-9]\d{8}$/.test(phone) ? '#d9dee6' : '#f0b5b5' }} /></div>
-          </div>
-          <div><label style={label}>Address</label><textarea value={address} onChange={(e) => touch(setAddress)(e.target.value)} rows={2} style={{ ...input, resize: 'vertical', borderColor: address ? '#d9dee6' : '#f0b5b5' }} /></div>
-          <div className="ibx-two">
-            <div><label style={label}>City / district</label><input value={city} onChange={(e) => touch(setCity)(e.target.value)} style={input} /></div>
-            <div><label style={label}>Email (optional)</label><input value={email} onChange={(e) => touch(setEmail)(e.target.value)} type="email" style={input} /></div>
-          </div>
-
-          <div>
-            <label style={label}>Products</label>
-            {photos.length > 0 && !items.every((i) => i.productId) && (
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.72rem', color: C.muted }}>Customer sent:</span>
-                {photos.map((src) => <a key={src} href={src} target="_blank" rel="noreferrer"><img src={src} alt="" style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 6, border: `1px solid ${C.line}` }} /></a>)}
-              </div>
-            )}
-            {items.map((line, idx) => {
-              const p = catalog.find((x) => x.id === line.productId);
-              return (
-                <div key={idx} className="ibx-line" style={{ border: `1px solid ${C.line}`, borderRadius: 8, padding: 8, marginBottom: 6 }}>
-                  <div style={{ minWidth: 0 }}><ProductPicker catalog={catalog} value={line.productId} onPick={(prod) => pickProduct(idx, prod)} /></div>
-                  {p && p.variations.length > 0 ? (
-                    <select value={line.variationId ?? ''} onChange={(e) => pickSize(idx, p, Number(e.target.value))}
-                      style={{ ...input, borderColor: line.variationId ? '#d9dee6' : '#f0b5b5' }}>
-                      <option value="">{line.size ? `Size ${line.size}?` : 'Size…'}</option>
-                      {p.variations.map((v) => (
-                        <option key={v.id} value={v.id}>{v.size} — {v.inStock ? `${v.stock ?? ''} left` : 'out of stock'}</option>
-                      ))}
-                    </select>
-                  ) : <span style={{ fontSize: '0.78rem', color: C.muted, alignSelf: 'center' }}>{line.size ? `Size ${line.size}` : ''}</span>}
-                  <input type="number" min={1} value={line.qty} onChange={(e) => setLine(idx, { qty: Math.max(1, Number(e.target.value) || 1) })} aria-label="Quantity" style={{ ...input, textAlign: 'center' }} />
-                  <span style={{ fontWeight: 700, fontSize: '0.85rem', color: orderType === 'exchange' ? C.muted : C.ink, alignSelf: 'center', textAlign: 'right' }}>
-                    {orderType === 'exchange' ? '৳0' : line.price ? money(line.price * line.qty) : '—'}
-                  </span>
-                  <button type="button" aria-label="Remove product" onClick={() => touch(setItems)(items.filter((_, i) => i !== idx))} disabled={items.length === 1}
-                    style={{ border: 'none', background: 'none', cursor: items.length === 1 ? 'default' : 'pointer', color: items.length === 1 ? '#d1d5db' : C.red, padding: 4 }}>
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              );
-            })}
-            <button type="button" onClick={() => touch(setItems)([...items, { product: '', qty: 1, price: 0 }])} style={{ ...btn('#fff', C.blue, C.line), padding: '5px 10px', fontSize: '0.78rem' }}>
-              <Plus size={13} /> Add product
-            </button>
-          </div>
-
-          <div className="ibx-two">
-            <div>
-              <label style={label}>Order type</label>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {([['new', 'New order'], ['exchange', 'Exchange (৳0 product)']] as const).map(([k, t]) => (
-                  <button key={k} type="button" onClick={() => touch(setOrderType)(k)}
-                    style={{ ...btn(orderType === k ? (k === 'exchange' ? '#fef3c7' : '#eef4ff') : '#fff', orderType === k ? (k === 'exchange' ? '#92400e' : C.blue) : C.ink, orderType === k ? (k === 'exchange' ? '#f59e0b' : C.blue) : C.line), padding: '6px 10px', fontSize: '0.78rem', fontWeight: orderType === k ? 700 : 500 }}>
-                    {t}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <label style={label}>Delivery</label>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {[{ v: 80, t: 'Inside Dhaka' }, { v: 130, t: 'Outside Dhaka' }, ...(orderType === 'exchange' ? [{ v: 0, t: 'Free' }] : [])].map((o) => (
-                  <button key={o.v} type="button" onClick={() => touch(setDelivery)(o.v)}
-                    style={{ ...btn(delivery === o.v ? '#eef4ff' : '#fff', delivery === o.v ? C.blue : C.ink, delivery === o.v ? C.blue : (delivery || orderType === 'exchange' || customTotalVal !== null) ? C.line : '#f0b5b5'), padding: '6px 10px', fontSize: '0.78rem', fontWeight: delivery === o.v ? 700 : 500 }}>
-                    {o.t}{o.v > 0 ? ` · ৳${o.v}` : ' · ৳0'}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderTop: `1px solid ${C.line}`, paddingTop: 10 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <span style={{ fontSize: '0.8rem', color: C.muted }}>
-                Cash to collect ({orderType === 'exchange' ? 'exchange · ৳0 product' : `products ${money(itemsTotal)}`} + delivery {money(delivery)})
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3 }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: C.muted }}>Custom total (৳):</span>
-                <input type="number" min={0} value={customTotal} onChange={(e) => touch(setCustomTotal)(e.target.value)}
-                  placeholder={String(autoTotal)} aria-label="Custom total"
-                  style={{ ...input, width: 105, padding: '4px 8px', fontSize: '0.8rem', borderColor: customTotalVal !== null ? '#8b5cf6' : '#d9dee6' }} />
-                {customTotalVal !== null && (
-                  <button type="button" onClick={() => touch(setCustomTotal)('')} title="Reset to automatic total"
-                    style={{ border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2, display: 'inline-flex' }}>
-                    <X size={13} />
-                  </button>
-                )}
-              </div>
-            </div>
-            <strong style={{ fontSize: '1.18rem', color: customTotalVal !== null ? '#5b21b6' : C.ink }}>{money(finalTotal)}</strong>
-          </div>
-
-          {dupAsk && (
-            <div style={{ background: '#fdecec', border: '1px solid #f5c2c2', borderRadius: 8, padding: 10, fontSize: '0.82rem', color: '#8f1f1f', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <AlertTriangle size={15} /> This phone already has a website order. Confirm this inbox order too?
-              <button type="button" onClick={() => run(dupAsk, true)} disabled={!!busy} style={btn(C.red)}>Yes, confirm anyway</button>
-              <button type="button" onClick={() => setDupAsk('')} style={btn('#fff', C.ink, C.line)}>No</button>
-            </div>
-          )}
-          {error && <div style={{ color: C.red, fontSize: '0.82rem', fontWeight: 600 }}>{error}</div>}
-
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button type="button" onClick={() => run('confirm')} disabled={!!blocker || !!busy}
-              title={blocker ?? 'Confirm order & deduct WooCommerce stock (does not create a WooCommerce order)'}
-              style={{ ...btn(blocker ? '#9ccfb2' : C.green), cursor: blocker ? 'not-allowed' : 'pointer' }}>
-              {busy === 'confirm' ? <Loader2 size={14} className="spin" /> : <CheckCircle size={14} />} Confirm order
-            </button>
-            <button type="button" onClick={() => run('confirm_pathao')} disabled={!!blocker || !!busy}
-              title={blocker ?? 'Confirm, deduct WooCommerce stock, and book Pathao immediately'}
-              style={{ ...btn(blocker ? '#f4a3b5' : '#e11d48'), cursor: blocker ? 'not-allowed' : 'pointer' }}>
-              {busy === 'confirm_pathao' ? <Loader2 size={14} className="spin" /> : <Truck size={14} />} Confirm &amp; send to Pathao
-            </button>
-            <button type="button" onClick={() => run('skip')} disabled={!!busy} style={btn('#fff', C.ink, C.line)}>
-              {busy === 'skip' ? <Loader2 size={14} className="spin" /> : null} Skip — not an order
-            </button>
-            {dirty && (
-              <button type="button" onClick={() => run('save')} disabled={!!busy} style={btn('#fff', C.blue, C.line)}>
-                {busy === 'save' ? <Loader2 size={14} className="spin" /> : <Save size={14} />} Save changes
-              </button>
-            )}
-            {blocker && <span style={{ fontSize: '0.78rem', color: C.amber, fontWeight: 600 }}>{blocker}</span>}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── All chats: give any chat a date ─────────────────────────────────────────
-
-function ChatsPanel({ today, onDated, onOpenDay }: {
-  today: string;
-  onDated: (day: string | null) => void;
-  onOpenDay: (day: string) => void;
-}) {
-  const [days, setDays] = useState(3);
-  const [chats, setChats] = useState<ChatSummary[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [inspectProgress, setInspectProgress] = useState<{ done: number; total: number } | null>(null);
-  const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'phone' | 'dated' | 'messenger' | 'instagram'>('all');
-  const runIdRef = useRef(0);
-
-  const load = useCallback(async (d: number) => {
-    const runId = ++runIdRef.current;
-    setLoading(true); setError(''); setInspectProgress(null);
-    try {
-      const list = (await api<{ chats: ChatSummary[] }>(`/api/inbox-orders/chats?days=${d}`)).chats;
-      if (runId !== runIdRef.current) return;
-      setChats(list);
-      setLoading(false);
-
-      // Background-enrich uninspected chats in small batches so customer phone/name/products appear progressively
-      const pending = list.filter((c) => !c.inspected).map((c) => c.id);
-      if (!pending.length) return;
-      setInspectProgress({ done: 0, total: pending.length });
-      for (let i = 0; i < pending.length; i += 12) {
-        if (runId !== runIdRef.current) return;
-        const chunk = pending.slice(i, i + 12);
-        try {
-          const { inspected } = await api<{ inspected: ChatInspection[] }>('/api/inbox-orders/chats', {
-            method: 'POST', body: JSON.stringify({ inspect: chunk }),
-          });
-          if (runId !== runIdRef.current) return;
-          const byId = new Map(inspected.map((x) => [x.id, x]));
-          setChats((prev) => prev?.map((c) => {
-            const info = byId.get(c.id);
-            return info ? { ...c, ...info, inspected: true } : c;
-          }) ?? null);
-        } catch {
-          // Keep going if one batch fails
-        }
-        setInspectProgress({ done: Math.min(pending.length, i + chunk.length), total: pending.length });
-      }
-      if (runId === runIdRef.current) setInspectProgress(null);
-    } catch (e) {
-      if (runId === runIdRef.current) setError((e as Error).message);
-    } finally {
-      if (runId === runIdRef.current) setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    load(days);
-    return () => { runIdRef.current++; };
-  }, [days, load]);
-
-  const q = query.trim().toLowerCase();
-  const shown = (chats ?? []).filter((c) => {
-    if (filter === 'phone' && !c.phone && !c.chosenDate) return false;
-    if (filter === 'dated' && !c.chosenDate) return false;
-    if (filter === 'messenger' && c.platform !== 'messenger') return false;
-    if (filter === 'instagram' && c.platform !== 'instagram') return false;
-    if (!q) return true;
-    return [c.fbName, c.name, c.phone, c.address, c.lastMessage, ...c.products].some((v) => v.toLowerCase().includes(q));
-  });
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={TOOLBAR}>
-        <Segmented
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { id: 'all', label: `All${chats ? ` (${chats.length})` : ''}` },
-            { id: 'phone', label: 'With phone' },
-            { id: 'dated', label: 'Dated' },
-            { id: 'messenger', label: 'Messenger' },
-            { id: 'instagram', label: 'Instagram' },
-          ]}
-        />
-
-        <div style={{ position: 'relative', width: 220, minWidth: 160 }}>
-          <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, phone, message…"
-            style={{ ...input, height: 34, paddingLeft: 29, paddingRight: query ? 26 : 10, fontSize: '0.8rem' }} />
-          {query && (
-            <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
-              style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2 }}>
-              <X size={13} />
-            </button>
-          )}
-        </div>
-
-        {inspectProgress && (
-          <span style={{ fontSize: '0.76rem', color: C.blue, fontWeight: 600 }}>
-            Reading details… {inspectProgress.done}/{inspectProgress.total}
-          </span>
-        )}
-
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <select value={days} onChange={(e) => setDays(Number(e.target.value))}
-            style={{ height: 34, border: '1px solid #d9dee6', borderRadius: 8, padding: '0 10px', fontSize: '0.8rem', color: '#374151', background: '#fff' }}>
-            {[1, 3, 7, 14].map((d) => <option key={d} value={d}>Last {d === 1 ? '24 hours' : `${d} days`}</option>)}
-          </select>
-          <button type="button" className="secondary-action" style={CTRL} onClick={() => load(days)} disabled={loading}>
-            <RefreshCw size={13} className={loading ? 'spin' : undefined} /> Reload
-          </button>
-        </div>
-      </div>
-
-      {error && <div style={{ color: C.red, fontSize: '0.82rem', fontWeight: 600 }}>{error}</div>}
-      {loading && !chats && <div style={SURFACE}><LoadingState bare label="Loading chats…" /></div>}
-      {shown.map((c) => (
-        <div key={c.id} className="ibx-chat" style={{ background: '#fff', border: `1px solid ${c.chosenDate ? '#c4b5fd' : C.line}`, borderRadius: 10, padding: '10px 14px' }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <strong style={{ fontSize: '0.9rem', color: C.ink }}>{c.fbName || 'Facebook customer'}</strong>
-              <span style={{
-                fontSize: '0.66rem', fontWeight: 700, padding: '1px 6px', borderRadius: 99,
-                background: c.platform === 'instagram' ? '#fce7f3' : '#e0f2fe',
-                color: c.platform === 'instagram' ? '#9d174d' : '#0369a1',
-              }}>
-                {c.platform === 'instagram' ? 'IG' : 'FB'}
-              </span>
-              <span style={{ fontSize: '0.72rem', color: C.muted }}>{dhakaTime(c.updatedAt)}</span>
-              <a href={c.link} target="_blank" rel="noreferrer" style={{ fontSize: '0.74rem', color: C.blue, display: 'inline-flex', gap: 3, alignItems: 'center' }}>Open chat <ExternalLink size={11} /></a>
-            </div>
-            <div style={{ fontSize: '0.8rem', color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {c.lastFromPage ? 'You: ' : ''}{c.lastMessage || '—'}
-            </div>
-            {(c.name || c.phone || c.products.length > 0) && (
-              <div style={{ fontSize: '0.78rem', color: C.ink, marginTop: 3 }}>
-                {[c.name, c.phone, c.address, c.products.join(', ')].filter(Boolean).join(' · ')}
-              </div>
-            )}
-            {c.orderDate && (
-              <div style={{ fontSize: '0.72rem', marginTop: 3, color: c.chosenDate ? '#5b21b6' : C.muted, fontWeight: 600, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <span>
-                  Order on {dayLabel(c.orderDate)}{c.chosenDate ? '' : ' (day the phone number came)'}
-                  {c.draftStatus === 'confirmed' ? ' · confirmed' : c.draftStatus === 'skipped' ? ' · skipped' : ''}
-                </span>
-                <button type="button" onClick={() => onOpenDay(c.orderDate!)}
-                  style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', color: C.blue, fontSize: '0.72rem', fontWeight: 700, fontFamily: 'inherit' }}>
-                  View draft →
-                </button>
-              </div>
-            )}
-          </div>
-          <DateSetter conversationId={c.id} current={c.chosenDate} today={today}
-            onSet={(r, chosen) => {
-              setChats((list) => list?.map((x) => (x.id === c.id ? {
-                ...x,
-                chosenDate: chosen,
-                orderDate: r.day,
-                name: r.draft?.name ?? x.name,
-                phone: r.draft?.phone ?? x.phone,
-                address: r.draft?.address ?? x.address,
-                products: r.draft?.items?.length ? r.draft.items.map((i) => i.product).filter(Boolean) : x.products,
-                draftStatus: r.draft?.status ?? null,
-                inspected: true,
-              } : x)) ?? null);
-              onDated(r.day);
-            }} />
-        </div>
-      ))}
-      {chats && !shown.length && <div className="panel" style={{ padding: 24, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>No chats match.</div>}
-    </div>
-  );
-}
-
-// ── Confirmed inbox orders across all dates (separate from WooCommerce) ──────
-
-type ConfirmedFilter = 'all' | 'ready' | 'booked' | 'exchange' | 'cancelled' | 'trash';
-
 function ConfirmedOrdersPanel({
-  orders, catalog, today, loading, stores, storeId, onStoreChange, onReload, onOrdersPatched, onJumpDay,
+  orders, catalog, today, loading, stores, storeId, onStoreChange, onReload, onOrdersPatched,
   filter, onFilterChange,
 }: {
   orders: Draft[] | null;
@@ -1010,7 +409,6 @@ function ConfirmedOrdersPanel({
   onStoreChange: (id: number) => void;
   onReload: () => void;
   onOrdersPatched: (updated: Draft[]) => void;
-  onJumpDay: (day: string) => void;
   filter: ConfirmedFilter;
   onFilterChange: (f: ConfirmedFilter) => void;
 }) {
@@ -1048,7 +446,11 @@ function ConfirmedOrdersPanel({
   };
 
   const changeStatus = async (id: string, status: 'confirmed' | 'cancelled' | 'trash') => {
-    const labelMap = { confirmed: 'Restored to Confirmed (WooCommerce stock deducted)', cancelled: 'Marked Cancelled (WooCommerce stock restored)', trash: 'Moved to Trash (WooCommerce stock restored)' };
+    const labelMap = {
+      confirmed: 'Restored to Confirmed (WooCommerce stock deducted)',
+      cancelled: 'Marked Cancelled (WooCommerce stock restored)',
+      trash: 'Moved to Trash (WooCommerce stock restored)',
+    };
     await patchDraft(id, { status }, labelMap[status]);
     setSelected((prev) => prev.filter((x) => x !== id));
   };
@@ -1164,7 +566,7 @@ function ConfirmedOrdersPanel({
           </div>
         </div>
 
-        <div style={{ position: 'relative', width: 230, minWidth: 160 }}>
+        <div style={{ position: 'relative', width: 210, minWidth: 150 }}>
           <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search order #, name, phone…"
             style={{ ...input, height: 34, paddingLeft: 29, paddingRight: query ? 26 : 10, fontSize: '0.8rem' }} />
@@ -1180,7 +582,7 @@ function ConfirmedOrdersPanel({
           style={{ height: 34, border: '1px solid #d9dee6', borderRadius: 8, padding: '0 10px', fontSize: '0.8rem', color: '#374151', background: '#fff' }}>
           <option value="all">All dates</option>
           {dates.map((d) => (
-            <option key={d} value={d}>{d === today ? `Today · ${dayLabel(d)}` : dayLabel(d)}</option>
+            <option key={d} value={d}>{shortDayLabel(d, today)}</option>
           ))}
         </select>
 
@@ -1225,6 +627,7 @@ function ConfirmedOrdersPanel({
         <ConfirmedOrdersTable
           orders={shown}
           catalog={catalog}
+          today={today}
           selected={selected}
           onToggle={(id) => setSelected((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])}
           onToggleAll={setSelected}
@@ -1233,11 +636,9 @@ function ConfirmedOrdersPanel({
           onPathaoStatusChange={(id, pathaoStatus) => patchDraft(id, { pathaoStatus })}
           onClearPathao={(id) => patchDraft(id, { clearPathao: true }, 'Pathao consignment cleared')}
           busyId={bookingId}
-          showDate
-          onJumpDay={onJumpDay}
         />
       ) : (
-        <EmptyState icon={PackageCheck} title={filter === 'trash' ? 'Trash is empty' : filter === 'cancelled' ? 'No cancelled inbox orders' : 'No confirmed inbox orders match'} hint="Confirm orders from Needs review or adjust the filters above." />
+        <EmptyState icon={PackageCheck} title={filter === 'trash' ? 'Trash is empty' : filter === 'cancelled' ? 'No cancelled inbox orders' : 'No confirmed inbox orders match'} hint="Confirm orders from Needs Review or adjust the filters above." />
       )}
 
       {selected.length > 0 && (
@@ -1291,26 +692,915 @@ function ConfirmedOrdersPanel({
   );
 }
 
-// ── Page ─────────────────────────────────────────────────────────────────────
+// ── Shared Draft Form & Chat Components ──────────────────────────────────────
+
+function ProductPicker({ catalog, value, onPick }: { catalog: Product[]; value?: number; onPick: (p: Product) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const wrap = useRef<HTMLDivElement>(null);
+  const current = catalog.find((p) => p.id === value);
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, []);
+  const hits = catalog.filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div ref={wrap} style={{ position: 'relative' }}>
+      <button type="button" onClick={() => setOpen((o) => !o)}
+        style={{ ...input, display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left', cursor: 'pointer', borderColor: current ? '#d9dee6' : '#f0b5b5', minHeight: 36 }}>
+        {current?.image && <img src={current.image} alt="" style={{ width: 24, height: 24, objectFit: 'cover', borderRadius: 4 }} />}
+        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: current ? C.ink : C.red }}>
+          {current ? current.name : 'Pick product…'}
+        </span>
+        <Search size={13} color="#9ca3af" />
+      </button>
+      {open && (
+        <div style={{ position: 'absolute', zIndex: 50, top: '100%', left: 0, right: 0, minWidth: 260, marginTop: 3, background: '#fff', border: `1px solid ${C.line}`, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.12)' }}>
+          <div style={{ padding: 6, borderBottom: `1px solid ${C.line}` }}>
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products…" style={{ ...input, padding: '6px 8px' }} />
+          </div>
+          <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+            {hits.map((p) => (
+              <button key={p.id} type="button" onClick={() => { onPick(p); setOpen(false); setQ(''); }}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '6px 10px', border: 'none', background: p.id === value ? '#eef4ff' : 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', opacity: p.inStock ? 1 : 0.55 }}>
+                {p.image ? <img src={p.image} alt="" style={{ width: 38, height: 38, objectFit: 'cover', borderRadius: 5, flexShrink: 0 }} /> : <span style={{ width: 38, height: 38, background: '#f1f5f9', borderRadius: 5, flexShrink: 0 }} />}
+                <span style={{ flex: 1, minWidth: 0, fontSize: '0.82rem', fontWeight: 600, color: C.ink }}>
+                  {p.name}{!p.inStock && <span style={{ color: C.red, fontWeight: 500 }}> · sold out</span>}
+                </span>
+                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: C.blue }}>{money(p.price)}</span>
+              </button>
+            ))}
+            {!hits.length && <div style={{ padding: 12, fontSize: '0.8rem', color: C.muted }}>No product matches “{q}”.</div>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChatExcerpt({ messages, detailsAt }: { messages: Msg[]; detailsAt: string | null }) {
+  const box = useRef<HTMLDivElement>(null);
+  const focus = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (box.current && focus.current) box.current.scrollTop = Math.max(0, focus.current.offsetTop - box.current.offsetTop - 90);
+  }, [messages]);
+  const focusAt = detailsAt ? new Date(detailsAt).getTime() : NaN;
+  const focusId = messages.find((m) => !m.fromPage && new Date(m.at).getTime() === focusAt)?.id;
+  return (
+    <div ref={box} style={{ maxHeight: 360, overflowY: 'auto', background: '#f8fafc', border: `1px solid ${C.line}`, borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {messages.map((m) => (
+        <div key={m.id} ref={m.id === focusId ? focus : undefined} style={{ alignSelf: m.fromPage ? 'flex-end' : 'flex-start', maxWidth: '88%' }}>
+          {(m.text || m.links.length > 0) && (
+            <div style={{
+              background: m.fromPage ? '#dbe7ff' : '#fff', border: m.id === focusId ? `2px solid ${C.amber}` : `1px solid ${C.line}`,
+              borderRadius: 10, padding: '6px 10px', fontSize: '0.8rem', color: C.ink, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+            }}>
+              {m.text}
+              {m.links.map((l) => (
+                <a key={l.url} href={l.url} target="_blank" rel="noreferrer" style={{ display: 'block', color: C.blue, fontSize: '0.74rem', marginTop: m.text ? 4 : 0 }}>
+                  🔗 {l.name || 'Shared link'}
+                </a>
+              ))}
+            </div>
+          )}
+          {m.images.length > 0 && (
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: m.fromPage ? 'flex-end' : 'flex-start', marginTop: 2 }}>
+              {m.images.map((src) => (
+                <a key={src} href={src} target="_blank" rel="noreferrer">
+                  <img src={src} alt="Chat photo" style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 8, border: `1px solid ${C.line}` }} />
+                </a>
+              ))}
+            </div>
+          )}
+          <div style={{ fontSize: '0.65rem', color: '#9ca3af', textAlign: m.fromPage ? 'right' : 'left', marginTop: 1 }}>
+            {m.fromPage ? 'Page · ' : ''}{dhakaTime(m.at)}
+          </div>
+        </div>
+      ))}
+      {!messages.length && <div style={{ fontSize: '0.8rem', color: C.muted }}>No messages saved for this chat.</div>}
+    </div>
+  );
+}
+
+// ── Draft Editor Detail Pane (right side of Needs Review split layout) ───────
+
+function DraftReviewer({
+  draft, catalog, wooAdmin, storeId, onChanged, onMoved, onBackMobile,
+}: {
+  draft: Draft;
+  catalog: Product[];
+  wooAdmin: string;
+  storeId: number | null;
+  onChanged: (d: Draft) => void;
+  onMoved: (conversationId: string, d: Draft | null, day: string | null) => void;
+  onBackMobile?: () => void;
+}) {
+  const [name, setName] = useState(draft.name ?? '');
+  const [phone, setPhone] = useState(draft.phone ?? '');
+  const [address, setAddress] = useState(draft.address ?? '');
+  const [city, setCity] = useState(draft.city ?? '');
+  const [email, setEmail] = useState(draft.email ?? '');
+  const [items, setItems] = useState<Line[]>(draft.items?.length ? draft.items : [{ product: '', qty: 1, price: 0 }]);
+  const [delivery, setDelivery] = useState<number>(Number(draft.delivery_charge) || 0);
+  const [orderType, setOrderType] = useState<'new' | 'exchange'>(draft.order_type === 'exchange' ? 'exchange' : 'new');
+  const [customTotal, setCustomTotal] = useState<string>(
+    draft.custom_total !== null && draft.custom_total !== undefined ? String(draft.custom_total) : '',
+  );
+  const [orderDate, setOrderDate] = useState(draft.order_date);
+  const [showChat, setShowChat] = useState(true);
+  const [busy, setBusy] = useState<'' | 'save' | 'confirm' | 'confirm_pathao' | 'skip' | 'trash' | 'date'>('');
+  const [error, setError] = useState('');
+  const [dupAsk, setDupAsk] = useState<'' | 'confirm' | 'confirm_pathao'>('');
+  const [dirty, setDirty] = useState(false);
+
+  const touch = <T,>(set: (v: T) => void) => (v: T) => { set(v); setDirty(true); setError(''); };
+
+  const customTotalVal = customTotal.trim() === '' ? null : Math.max(0, Math.round(Number(customTotal) || 0));
+  const edits = () => ({ name, phone, address, city, email, items, delivery_charge: delivery, order_type: orderType, custom_total: customTotalVal });
+  const blocker = problems({ name, phone, address, delivery, orderType, customTotal, items }, catalog);
+  const itemsTotal = orderType === 'exchange' ? 0 : items.reduce((s, i) => s + i.price * i.qty, 0);
+  const autoTotal = itemsTotal + delivery;
+  const finalTotal = customTotalVal !== null ? customTotalVal : autoTotal;
+  const photos = draft.excerpt.filter((m) => !m.fromPage).flatMap((m) => m.images).slice(-4);
+
+  const setLine = (idx: number, patch: Partial<Line>) => touch(setItems)(items.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
+  const pickProduct = (idx: number, p: Product) => {
+    const size = items[idx].size?.toUpperCase();
+    const v = size ? p.variations.find((x) => x.size === size) : undefined;
+    setLine(idx, { product: v ? `${p.name} - ${v.size}` : p.name, productId: p.id, variationId: v?.id, size: v?.size ?? size, price: v?.price || p.price });
+  };
+  const pickSize = (idx: number, p: Product, variationId: number) => {
+    const v = p.variations.find((x) => x.id === variationId);
+    if (v) setLine(idx, { product: `${p.name} - ${v.size}`, variationId: v.id, size: v.size, price: v.price || p.price });
+  };
+
+  const changeDate = async (nextDate: string) => {
+    setBusy('date'); setError('');
+    try {
+      const res = await api<{ draft: Draft | null; day: string | null }>('/api/inbox-orders/chats', {
+        method: 'POST', body: JSON.stringify({ conversationId: draft.conversation_id, date: nextDate }),
+      });
+      setOrderDate(nextDate);
+      onMoved(draft.conversation_id, res.draft, res.day);
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(''); }
+  };
+
+  const run = async (kind: 'save' | 'confirm' | 'confirm_pathao' | 'skip' | 'unskip' | 'trash', allowDuplicate = false) => {
+    setBusy(kind === 'unskip' ? 'skip' : kind); setError('');
+    try {
+      const res = kind === 'confirm' || kind === 'confirm_pathao'
+        ? await api<{ draft: Draft; pathaoError?: string | null }>(`/api/inbox-orders/${draft.id}/confirm`, {
+            method: 'POST',
+            body: JSON.stringify({ ...edits(), allowDuplicate, sendToPathao: kind === 'confirm_pathao', storeId: storeId ?? undefined }),
+          })
+        : await api<{ draft: Draft }>(`/api/inbox-orders/${draft.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify(
+              kind === 'save' ? edits()
+                : kind === 'skip' ? { ...(dirty ? edits() : {}), status: 'skipped' }
+                : kind === 'trash' ? { status: 'trash' }
+                : { status: 'pending' },
+            ),
+          });
+      setDirty(false); setDupAsk('');
+      onChanged(res.draft);
+      if ('pathaoError' in res && res.pathaoError) setError(`Confirmed & stock deducted, but Pathao failed: ${res.pathaoError}`);
+    } catch (e) {
+      const err = e as Error & { data?: { error?: string } };
+      if (err.data?.error === 'duplicate' && (kind === 'confirm' || kind === 'confirm_pathao')) setDupAsk(kind);
+      else setError(err.message);
+    } finally { setBusy(''); }
+  };
+
+  if (draft.status === 'skipped') {
+    return (
+      <div style={{ ...SURFACE, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {onBackMobile && (
+              <button type="button" onClick={onBackMobile} style={{ ...btn('#f1f5f9', C.ink, C.line), padding: '5px 9px' }}>
+                <ChevronLeft size={14} /> Queue
+              </button>
+            )}
+            <strong style={{ fontSize: '1rem', color: C.ink }}>{draft.name || draft.fb_name || 'Customer'}</strong>
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#f1f5f9', color: C.muted }}>Skipped</span>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" onClick={() => run('unskip')} disabled={!!busy} style={btn('#fff', C.ink, C.line)}>
+              <Undo2 size={13} /> Move back to Waiting
+            </button>
+            <button type="button" onClick={() => run('trash')} disabled={!!busy} style={btn('#fef2f2', C.red, '#fecaca')}>
+              <Trash2 size={13} /> Trash
+            </button>
+          </div>
+        </div>
+        <ChatExcerpt messages={draft.excerpt} detailsAt={draft.details_at} />
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ ...SURFACE, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      {/* Reviewer header */}
+      <div style={{ padding: '12px 16px', borderBottom: `1px solid ${C.line}`, background: '#fafbfd', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        {onBackMobile && (
+          <button type="button" onClick={onBackMobile} style={{ ...btn('#fff', C.ink, C.line), padding: '5px 9px', fontSize: '0.75rem' }}>
+            <ChevronLeft size={14} /> Queue
+          </button>
+        )}
+        <MessageCircle size={17} color={C.blue} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 800, fontSize: '0.95rem', color: C.ink, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span>{draft.fb_name || draft.name || 'Customer'}</span>
+            {draft.chat_link && (
+              <a href={draft.chat_link} target="_blank" rel="noreferrer" style={{ fontSize: '0.74rem', color: C.blue, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, textDecoration: 'none' }}>
+                Open chat <ExternalLink size={11} />
+              </a>
+            )}
+          </div>
+          <div style={{ fontSize: '0.72rem', color: C.muted }}>
+            {draft.details_at ? `Phone sent ${dhakaTime(draft.details_at)}` : 'Added via label / chat tag'}
+          </div>
+        </div>
+
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <input
+            type="date"
+            value={orderDate}
+            disabled={busy === 'date'}
+            onChange={(e) => e.target.value && changeDate(e.target.value)}
+            title="Order date"
+            style={{ height: 30, border: '1px solid #d9dee6', borderRadius: 7, padding: '0 8px', fontSize: '0.76rem', background: '#fff', fontFamily: 'inherit', color: C.ink }}
+          />
+          <button type="button" onClick={() => setShowChat((s) => !s)}
+            style={{ ...btn('#fff', C.muted, C.line), padding: '5px 9px', fontSize: '0.74rem' }}>
+            {showChat ? 'Hide chat' : 'Show chat'}
+          </button>
+          <button type="button" onClick={() => run('skip')} disabled={!!busy}
+            style={{ ...btn('#fff', C.ink, C.line), padding: '5px 10px', fontSize: '0.74rem' }}>
+            Skip
+          </button>
+          <button type="button" onClick={() => run('trash')} disabled={!!busy} title="Move draft to Trash"
+            style={{ ...btn('#fef2f2', C.red, '#fecaca'), padding: '5px 8px', fontSize: '0.74rem' }}>
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+
+      {/* Notices */}
+      {(draft.duplicate_of?.length || draft.notes.length > 0) ? (
+        <div style={{ padding: '10px 16px 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {draft.duplicate_of?.length ? (
+            <div style={{ background: '#fdecec', border: '1px solid #f5c2c2', borderRadius: 8, padding: '8px 10px', fontSize: '0.79rem', color: '#8f1f1f' }}>
+              <b>Possible duplicate:</b> phone already has website order{draft.duplicate_of.length > 1 ? 's' : ''}{' '}
+              {draft.duplicate_of.map((o, i) => (
+                <span key={o.id}>{i ? ', ' : ''}
+                  {wooAdmin ? <a href={`${wooAdmin}/wp-admin/post.php?post=${o.id}&action=edit`} target="_blank" rel="noreferrer" style={{ color: '#8f1f1f', fontWeight: 700 }}>#{o.id}</a> : <b>#{o.id}</b>}
+                  {' '}({dhakaTime(o.date)}, {o.status}, ৳{o.total})
+                </span>
+              ))}.
+            </div>
+          ) : null}
+          {draft.notes.length > 0 && (
+            <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '7px 11px', fontSize: '0.77rem', color: '#78350f', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {draft.notes.map((n) => <span key={n}>• {n}</span>)}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {/* Form + Optional Chat Split */}
+      <div style={{ padding: 16, display: 'grid', gridTemplateColumns: showChat ? 'minmax(0, 1.35fr) minmax(240px, 1fr)' : 'minmax(0, 1fr)', gap: 16, alignItems: 'start' }} className="ibx-review-inner">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+          <div className="ibx-two">
+            <div><label style={label}>Customer Name</label><input value={name} onChange={(e) => touch(setName)(e.target.value)} style={{ ...input, borderColor: name ? '#d9dee6' : '#f0b5b5' }} /></div>
+            <div><label style={label}>Phone</label><input value={phone} onChange={(e) => touch(setPhone)(e.target.value)} inputMode="tel" style={{ ...input, borderColor: /^01[3-9]\d{8}$/.test(phone) ? '#d9dee6' : '#f0b5b5' }} /></div>
+          </div>
+
+          <div><label style={label}>Delivery Address</label><textarea value={address} onChange={(e) => touch(setAddress)(e.target.value)} rows={2} style={{ ...input, resize: 'vertical', borderColor: address ? '#d9dee6' : '#f0b5b5' }} /></div>
+
+          <div className="ibx-two">
+            <div><label style={label}>City / District</label><input value={city} onChange={(e) => touch(setCity)(e.target.value)} style={input} /></div>
+            <div><label style={label}>Email (optional)</label><input value={email} onChange={(e) => touch(setEmail)(e.target.value)} type="email" style={input} /></div>
+          </div>
+
+          <div>
+            <label style={label}>Products</label>
+            {photos.length > 0 && !items.every((i) => i.productId) && (
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.72rem', color: C.muted }}>Sent in chat:</span>
+                {photos.map((src) => <a key={src} href={src} target="_blank" rel="noreferrer"><img src={src} alt="" style={{ width: 46, height: 46, objectFit: 'cover', borderRadius: 6, border: `1px solid ${C.line}` }} /></a>)}
+              </div>
+            )}
+            {items.map((line, idx) => {
+              const p = catalog.find((x) => x.id === line.productId);
+              return (
+                <div key={idx} className="ibx-line" style={{ border: `1px solid ${C.line}`, borderRadius: 8, padding: 8, marginBottom: 6, background: '#fafbfd' }}>
+                  <div style={{ minWidth: 0 }}><ProductPicker catalog={catalog} value={line.productId} onPick={(prod) => pickProduct(idx, prod)} /></div>
+                  {p && p.variations.length > 0 ? (
+                    <select value={line.variationId ?? ''} onChange={(e) => pickSize(idx, p, Number(e.target.value))}
+                      style={{ ...input, borderColor: line.variationId ? '#d9dee6' : '#f0b5b5' }}>
+                      <option value="">{line.size ? `Size ${line.size}?` : 'Size…'}</option>
+                      {p.variations.map((v) => (
+                        <option key={v.id} value={v.id}>{v.size} — {v.inStock ? `${v.stock ?? ''} left` : 'out'}</option>
+                      ))}
+                    </select>
+                  ) : <span style={{ fontSize: '0.76rem', color: C.muted, alignSelf: 'center' }}>{line.size ? `Size ${line.size}` : ''}</span>}
+                  <input type="number" min={1} value={line.qty} onChange={(e) => setLine(idx, { qty: Math.max(1, Number(e.target.value) || 1) })} aria-label="Quantity" style={{ ...input, textAlign: 'center' }} />
+                  <span style={{ fontWeight: 700, fontSize: '0.84rem', color: orderType === 'exchange' ? C.muted : C.ink, alignSelf: 'center', textAlign: 'right' }}>
+                    {orderType === 'exchange' ? '৳0' : line.price ? money(line.price * line.qty) : '—'}
+                  </span>
+                  <button type="button" aria-label="Remove product" onClick={() => touch(setItems)(items.filter((_, i) => i !== idx))} disabled={items.length === 1}
+                    style={{ border: 'none', background: 'none', cursor: items.length === 1 ? 'default' : 'pointer', color: items.length === 1 ? '#d1d5db' : C.red, padding: 4 }}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              );
+            })}
+            <button type="button" onClick={() => touch(setItems)([...items, { product: '', qty: 1, price: 0 }])} style={{ ...btn('#fff', C.blue, C.line), padding: '5px 10px', fontSize: '0.76rem' }}>
+              <Plus size={12} /> Add product
+            </button>
+          </div>
+
+          <div className="ibx-two">
+            <div>
+              <label style={label}>Order Type</label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {([['new', 'New order'], ['exchange', 'Exchange (৳0)']] as const).map(([k, t]) => (
+                  <button key={k} type="button" onClick={() => touch(setOrderType)(k)}
+                    style={{ ...btn(orderType === k ? (k === 'exchange' ? '#fef3c7' : '#eef4ff') : '#fff', orderType === k ? (k === 'exchange' ? '#92400e' : C.blue) : C.ink, orderType === k ? (k === 'exchange' ? '#f59e0b' : C.blue) : C.line), padding: '6px 10px', fontSize: '0.76rem', fontWeight: orderType === k ? 700 : 500 }}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label style={label}>Delivery Fee</label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {[{ v: 80, t: 'Dhaka' }, { v: 130, t: 'Outside' }, ...(orderType === 'exchange' ? [{ v: 0, t: 'Free' }] : [])].map((o) => (
+                  <button key={o.v} type="button" onClick={() => touch(setDelivery)(o.v)}
+                    style={{ ...btn(delivery === o.v ? '#eef4ff' : '#fff', delivery === o.v ? C.blue : C.ink, delivery === o.v ? C.blue : (delivery || orderType === 'exchange' || customTotalVal !== null) ? C.line : '#f0b5b5'), padding: '6px 9px', fontSize: '0.76rem', fontWeight: delivery === o.v ? 700 : 500 }}>
+                    {o.t} · ৳{o.v}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', paddingTop: 8, borderTop: `1px solid ${C.line}` }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: '0.76rem', fontWeight: 600, color: C.muted }}>Custom COD (৳):</span>
+              <input type="number" min={0} value={customTotal} onChange={(e) => touch(setCustomTotal)(e.target.value)}
+                placeholder={String(autoTotal)} aria-label="Custom total"
+                style={{ ...input, width: 96, padding: '4px 8px', fontSize: '0.8rem', borderColor: customTotalVal !== null ? '#8b5cf6' : '#d9dee6' }} />
+              {customTotalVal !== null && (
+                <button type="button" onClick={() => touch(setCustomTotal)('')} title="Reset to automatic total"
+                  style={{ border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2, display: 'inline-flex' }}>
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: '0.7rem', color: C.muted }}>Total to Collect</div>
+              <strong style={{ fontSize: '1.2rem', color: customTotalVal !== null ? '#5b21b6' : C.ink }}>{money(finalTotal)}</strong>
+            </div>
+          </div>
+
+          {dupAsk && (
+            <div style={{ background: '#fdecec', border: '1px solid #f5c2c2', borderRadius: 8, padding: 10, fontSize: '0.8rem', color: '#8f1f1f', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <AlertTriangle size={14} /> Duplicate phone on WooCommerce. Confirm anyway?
+              <button type="button" onClick={() => run(dupAsk, true)} disabled={!!busy} style={btn(C.red)}>Yes, confirm</button>
+              <button type="button" onClick={() => setDupAsk('')} style={btn('#fff', C.ink, C.line)}>Cancel</button>
+            </div>
+          )}
+          {error && <div style={{ color: C.red, fontSize: '0.8rem', fontWeight: 600 }}>{error}</div>}
+        </div>
+
+        {showChat && (
+          <div>
+            <label style={label}>Conversation Preview</label>
+            <ChatExcerpt messages={draft.excerpt} detailsAt={draft.details_at} />
+          </div>
+        )}
+      </div>
+
+      {/* Action footer */}
+      <div style={{ padding: '12px 16px', borderTop: `1px solid ${C.line}`, background: '#f8fafc', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" onClick={() => run('confirm')} disabled={!!blocker || !!busy}
+          title={blocker ?? 'Confirm & deduct WooCommerce stock (stays separate from WooCommerce orders)'}
+          style={{ ...btn(blocker ? '#9ccfb2' : C.green), cursor: blocker ? 'not-allowed' : 'pointer' }}>
+          {busy === 'confirm' ? <Loader2 size={14} className="spin" /> : <CheckCircle size={14} />} Confirm Order
+        </button>
+        <button type="button" onClick={() => run('confirm_pathao')} disabled={!!blocker || !!busy}
+          title={blocker ?? 'Confirm, deduct stock, and book Pathao immediately'}
+          style={{ ...btn(blocker ? '#f4a3b5' : '#e11d48'), cursor: blocker ? 'not-allowed' : 'pointer' }}>
+          {busy === 'confirm_pathao' ? <Loader2 size={14} className="spin" /> : <Truck size={14} />} Confirm &amp; Send to Pathao
+        </button>
+        {dirty && (
+          <button type="button" onClick={() => run('save')} disabled={!!busy} style={btn('#fff', C.blue, C.line)}>
+            {busy === 'save' ? <Loader2 size={14} className="spin" /> : <Save size={14} />} Save Draft
+          </button>
+        )}
+        {blocker && <span style={{ marginLeft: 'auto', fontSize: '0.76rem', color: C.amber, fontWeight: 600 }}>Needs: {blocker}</span>}
+      </div>
+    </div>
+  );
+}
+
+// ── Tab 2: Unified Needs Review Workspace ────────────────────────────────────
+
+function ReviewQueuePanel({
+  drafts, catalog, wooAdmin, today, loading, storeId,
+  onChanged, onMoved, onScanDay, scanning, initialSelectedId,
+}: {
+  drafts: Draft[] | null;
+  catalog: Product[];
+  wooAdmin: string;
+  today: string;
+  loading: boolean;
+  storeId: number | null;
+  onChanged: (d: Draft) => void;
+  onMoved: (conversationId: string, d: Draft | null, day: string | null) => void;
+  onScanDay: (scanDate: string) => void;
+  scanning: boolean;
+  initialSelectedId?: string | null;
+}) {
+  const [filter, setFilter] = useState<QueueFilter>('all');
+  const [dateFilter, setDateFilter] = useState<'all' | string>('all');
+  const [query, setQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null);
+  const [mobileShowDetail, setMobileShowDetail] = useState(false);
+  const [quickBusyId, setQuickBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialSelectedId) {
+      setSelectedId(initialSelectedId);
+      setMobileShowDetail(true);
+    }
+  }, [initialSelectedId]);
+
+  const list = drafts ?? [];
+  const analyzed = useMemo(() => {
+    return list.map((d) => ({ draft: d, blocker: draftBlocker(d, catalog) }));
+  }, [list, catalog]);
+
+  const counts = useMemo(() => {
+    let all = 0, ready = 0, incomplete = 0, skipped = 0;
+    for (const row of analyzed) {
+      if (row.draft.status === 'skipped') { skipped++; continue; }
+      all++;
+      if (row.blocker) incomplete++; else ready++;
+    }
+    return { all, ready, incomplete, skipped };
+  }, [analyzed]);
+
+  const dates = useMemo(() => {
+    const relevant = analyzed
+      .filter((r) => (filter === 'skipped' ? r.draft.status === 'skipped' : r.draft.status !== 'skipped'))
+      .map((r) => r.draft.order_date);
+    return [...new Set(relevant)].sort((a, b) => b.localeCompare(a));
+  }, [analyzed, filter]);
+
+  const q = query.trim().toLowerCase();
+  const shown = useMemo(() => {
+    return analyzed.filter(({ draft: d, blocker }) => {
+      if (dateFilter !== 'all' && d.order_date !== dateFilter) return false;
+      if (filter === 'skipped') { if (d.status !== 'skipped') return false; }
+      else {
+        if (d.status === 'skipped') return false;
+        if (filter === 'ready' && blocker) return false;
+        if (filter === 'incomplete' && !blocker) return false;
+      }
+      if (!q) return true;
+      return [d.name ?? '', d.fb_name ?? '', d.phone ?? '', d.address ?? '', ...(d.items ?? []).map((i) => i.product)]
+        .some((v) => v.toLowerCase().includes(q));
+    });
+  }, [analyzed, filter, dateFilter, q]);
+
+  useEffect(() => {
+    if (!shown.length) {
+      if (selectedId) setSelectedId(null);
+      return;
+    }
+    if (!selectedId || !shown.some((x) => x.draft.id === selectedId)) {
+      setSelectedId(shown[0].draft.id);
+    }
+  }, [shown, selectedId]);
+
+  const activeEntry = shown.find((x) => x.draft.id === selectedId) ?? shown[0] ?? null;
+
+  const quickStatus = async (e: React.MouseEvent, id: string, status: 'skipped' | 'trash' | 'pending') => {
+    e.stopPropagation();
+    setQuickBusyId(id);
+    try {
+      const r = await api<{ draft: Draft }>(`/api/inbox-orders/${id}`, {
+        method: 'PATCH', body: JSON.stringify({ status }),
+      });
+      onChanged(r.draft);
+    } finally {
+      setQuickBusyId(null);
+    }
+  };
+
+  const scanTarget = dateFilter !== 'all' ? dateFilter : today;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={TOOLBAR}>
+        <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
+          <div style={{ width: 'max-content' }}>
+            <Segmented
+              value={filter}
+              onChange={(f) => setFilter(f)}
+              options={[
+                { id: 'all', label: `All Waiting (${counts.all})` },
+                { id: 'ready', label: `Ready (${counts.ready})` },
+                { id: 'incomplete', label: `Missing Info (${counts.incomplete})` },
+                { id: 'skipped', label: `Skipped (${counts.skipped})` },
+              ]}
+            />
+          </div>
+        </div>
+
+        <div style={{ position: 'relative', width: 200, minWidth: 145 }}>
+          <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, phone…"
+            style={{ ...input, height: 34, paddingLeft: 29, paddingRight: query ? 26 : 10, fontSize: '0.8rem' }} />
+          {query && (
+            <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
+              style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2 }}>
+              <X size={13} />
+            </button>
+          )}
+        </div>
+
+        <select value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} aria-label="Filter queue by date"
+          style={{ height: 34, border: '1px solid #d9dee6', borderRadius: 8, padding: '0 10px', fontSize: '0.8rem', color: '#374151', background: '#fff' }}>
+          <option value="all">All dates ({shown.length})</option>
+          {dates.map((d) => (
+            <option key={d} value={d}>{shortDayLabel(d, today)}</option>
+          ))}
+        </select>
+
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button type="button" className="secondary-action" style={CTRL} onClick={() => scanTarget && onScanDay(scanTarget)} disabled={scanning || !scanTarget}
+            title="Scan Meta inbox for order details on the selected date (or Today)">
+            <RefreshCw size={13} className={scanning ? 'spin' : undefined} />
+            {scanning ? 'Scanning…' : dateFilter !== 'all' ? `Scan ${shortDayLabel(dateFilter, today)}` : 'Scan Today'}
+          </button>
+        </div>
+      </div>
+
+      {loading && !drafts ? (
+        <div style={SURFACE}><LoadingState bare label="Loading review queue…" /></div>
+      ) : !shown.length ? (
+        <EmptyState
+          icon={CheckCircle}
+          title={filter === 'skipped' ? 'No skipped chats' : 'Nothing waiting to review'}
+          hint="New chats labeled on Meta Business Suite appear here automatically, or add any chat from All Chats."
+        />
+      ) : (
+        <div className="ibx-split">
+          {/* Left Queue List */}
+          <div className={`ibx-queue-col ${mobileShowDetail ? 'ibx-hide-mobile' : ''}`}
+            style={{ ...SURFACE, overflow: 'hidden', maxHeight: '72vh', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ padding: '10px 14px', borderBottom: `1px solid ${C.line}`, background: '#fafbfd', fontSize: '0.73rem', fontWeight: 700, color: C.muted, display: 'flex', justifyContent: 'space-between' }}>
+              <span>{shown.length} IN QUEUE</span>
+              <span>Click to review</span>
+            </div>
+            <div style={{ overflowY: 'auto', flex: 1 }}>
+              {shown.map(({ draft: d, blocker }) => {
+                const isActive = activeEntry?.draft.id === d.id;
+                const cod = draftCod(d);
+                const itemsText = (d.items ?? []).map((i) => {
+                  const res = resolveLineDisplay(i, catalog);
+                  return `${res.name}${res.size ? ` (${res.size})` : ''}${res.qty > 1 ? ` ×${res.qty}` : ''}`;
+                }).filter(Boolean).join(', ');
+                return (
+                  <div
+                    key={d.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => { setSelectedId(d.id); setMobileShowDetail(true); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { setSelectedId(d.id); setMobileShowDetail(true); } }}
+                    style={{
+                      padding: '11px 14px',
+                      borderBottom: `1px solid ${C.line}`,
+                      borderLeft: isActive ? `3px solid ${C.blue}` : '3px solid transparent',
+                      background: isActive ? '#eff6ff' : '#fff',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <strong style={{ fontSize: '0.86rem', color: C.ink, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {d.name || d.fb_name || 'Facebook Customer'}
+                      </strong>
+                      {d.order_type === 'exchange' && (
+                        <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 5px', borderRadius: 4, background: '#fef3c7', color: '#92400e' }}>Exchange</span>
+                      )}
+                      <span style={{ fontSize: '0.71rem', color: C.muted, flexShrink: 0 }}>
+                        {shortDayLabel(d.order_date, today)}
+                      </span>
+                    </div>
+
+                    <div style={{ fontSize: '0.76rem', color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {d.phone ? <span style={{ fontFamily: 'monospace', color: C.blue }}>{d.phone}</span> : <span style={{ color: C.amber }}>No phone</span>}
+                      {itemsText ? ` · ${itemsText}` : ''}
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
+                      {d.status === 'skipped' ? (
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: C.muted }}>Skipped</span>
+                      ) : !blocker ? (
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#dcfce7', color: '#166534' }}>
+                          Ready · {money(cod)}
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>
+                          {blocker}
+                        </span>
+                      )}
+
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        {d.status !== 'skipped' ? (
+                          <button type="button" title="Skip (not an order)" disabled={quickBusyId === d.id}
+                            onClick={(e) => quickStatus(e, d.id, 'skipped')}
+                            style={{ border: `1px solid ${C.line}`, background: '#fff', borderRadius: 5, padding: '2px 6px', fontSize: '0.68rem', color: C.muted, cursor: 'pointer' }}>
+                            Skip
+                          </button>
+                        ) : (
+                          <button type="button" title="Restore to Waiting" disabled={quickBusyId === d.id}
+                            onClick={(e) => quickStatus(e, d.id, 'pending')}
+                            style={{ border: `1px solid ${C.line}`, background: '#fff', borderRadius: 5, padding: '2px 6px', fontSize: '0.68rem', color: C.blue, cursor: 'pointer' }}>
+                            Restore
+                          </button>
+                        )}
+                        <button type="button" title="Move to Trash" aria-label="Move to Trash" disabled={quickBusyId === d.id}
+                          onClick={(e) => quickStatus(e, d.id, 'trash')}
+                          style={{ border: `1px solid ${C.line}`, background: '#fff', borderRadius: 5, padding: '2px 5px', color: '#94a3b8', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right Focused Reviewer */}
+          <div className={`ibx-detail-col ${!mobileShowDetail ? 'ibx-hide-mobile' : ''}`} style={{ position: 'sticky', top: 12 }}>
+            {activeEntry && (
+              <DraftReviewer
+                key={`${activeEntry.draft.id}:${activeEntry.draft.updated_at}`}
+                draft={activeEntry.draft}
+                catalog={catalog}
+                wooAdmin={wooAdmin}
+                storeId={storeId}
+                onChanged={onChanged}
+                onMoved={onMoved}
+                onBackMobile={() => setMobileShowDetail(false)}
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Tab 3: All Chats (pick any conversation & pull into Review) ──────────────
+
+function ChatsPanel({ today, onAddedToReview, onOpenReview }: {
+  today: string;
+  onAddedToReview: (draft: Draft | null, day: string | null) => void;
+  onOpenReview: (draftId?: string | null) => void;
+}) {
+  const [days, setDays] = useState(3);
+  const [chats, setChats] = useState<ChatSummary[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [inspectProgress, setInspectProgress] = useState<{ done: number; total: number } | null>(null);
+  const [addingId, setAddingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'phone' | 'dated' | 'messenger' | 'instagram'>('all');
+  const runIdRef = useRef(0);
+
+  const load = useCallback(async (d: number) => {
+    const runId = ++runIdRef.current;
+    setLoading(true); setError(''); setInspectProgress(null);
+    try {
+      const list = (await api<{ chats: ChatSummary[] }>(`/api/inbox-orders/chats?days=${d}`)).chats;
+      if (runId !== runIdRef.current) return;
+      setChats(list);
+      setLoading(false);
+
+      const pending = list.filter((c) => !c.inspected).map((c) => c.id);
+      if (!pending.length) return;
+      setInspectProgress({ done: 0, total: pending.length });
+      for (let i = 0; i < pending.length; i += 12) {
+        if (runId !== runIdRef.current) return;
+        const chunk = pending.slice(i, i + 12);
+        try {
+          const { inspected } = await api<{ inspected: ChatInspection[] }>('/api/inbox-orders/chats', {
+            method: 'POST', body: JSON.stringify({ inspect: chunk }),
+          });
+          if (runId !== runIdRef.current) return;
+          const byId = new Map(inspected.map((x) => [x.id, x]));
+          setChats((prev) => prev?.map((c) => {
+            const info = byId.get(c.id);
+            return info ? { ...c, ...info, inspected: true } : c;
+          }) ?? null);
+        } catch {
+          // Continue through remaining batches
+        }
+        setInspectProgress({ done: Math.min(pending.length, i + chunk.length), total: pending.length });
+      }
+      if (runId === runIdRef.current) setInspectProgress(null);
+    } catch (e) {
+      if (runId === runIdRef.current) setError((e as Error).message);
+    } finally {
+      if (runId === runIdRef.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load(days);
+    return () => { runIdRef.current++; };
+  }, [days, load]);
+
+  const pullToReview = async (c: ChatSummary, chosenDate: string) => {
+    setAddingId(c.id); setError('');
+    try {
+      const r = await api<{ draft: Draft | null; day: string | null }>('/api/inbox-orders/chats', {
+        method: 'POST', body: JSON.stringify({ conversationId: c.id, date: chosenDate }),
+      });
+      setChats((list) => list?.map((x) => (x.id === c.id ? {
+        ...x,
+        chosenDate,
+        orderDate: r.day,
+        name: r.draft?.name ?? x.name,
+        phone: r.draft?.phone ?? x.phone,
+        address: r.draft?.address ?? x.address,
+        products: r.draft?.items?.length ? r.draft.items.map((i) => i.product).filter(Boolean) : x.products,
+        draftStatus: r.draft?.status ?? 'pending',
+        inspected: true,
+      } : x)) ?? null);
+      onAddedToReview(r.draft, r.day);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAddingId(null);
+    }
+  };
+
+  const q = query.trim().toLowerCase();
+  const shown = (chats ?? []).filter((c) => {
+    if (filter === 'phone' && !c.phone && !c.chosenDate) return false;
+    if (filter === 'dated' && !c.chosenDate) return false;
+    if (filter === 'messenger' && c.platform !== 'messenger') return false;
+    if (filter === 'instagram' && c.platform !== 'instagram') return false;
+    if (!q) return true;
+    return [c.fbName, c.name, c.phone, c.address, c.lastMessage, ...c.products].some((v) => v.toLowerCase().includes(q));
+  });
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={TOOLBAR}>
+        <Segmented
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { id: 'all', label: `All${chats ? ` (${chats.length})` : ''}` },
+            { id: 'phone', label: 'Has Phone' },
+            { id: 'dated', label: 'Tagged' },
+            { id: 'messenger', label: 'Messenger' },
+            { id: 'instagram', label: 'Instagram' },
+          ]}
+        />
+
+        <div style={{ position: 'relative', width: 220, minWidth: 160 }}>
+          <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, phone, message…"
+            style={{ ...input, height: 34, paddingLeft: 29, paddingRight: query ? 26 : 10, fontSize: '0.8rem' }} />
+          {query && (
+            <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
+              style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2 }}>
+              <X size={13} />
+            </button>
+          )}
+        </div>
+
+        {inspectProgress && (
+          <span style={{ fontSize: '0.75rem', color: C.blue, fontWeight: 600 }}>
+            Checking chats… {inspectProgress.done}/{inspectProgress.total}
+          </span>
+        )}
+
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))}
+            style={{ height: 34, border: '1px solid #d9dee6', borderRadius: 8, padding: '0 10px', fontSize: '0.8rem', color: '#374151', background: '#fff' }}>
+            {[1, 3, 7, 14].map((d) => <option key={d} value={d}>Last {d === 1 ? '24 hours' : `${d} days`}</option>)}
+          </select>
+          <button type="button" className="secondary-action" style={CTRL} onClick={() => load(days)} disabled={loading}>
+            <RefreshCw size={13} className={loading ? 'spin' : undefined} /> Reload
+          </button>
+        </div>
+      </div>
+
+      {error && <div style={{ color: C.red, fontSize: '0.82rem', fontWeight: 600 }}>{error}</div>}
+      {loading && !chats ? (
+        <div style={SURFACE}><LoadingState bare label="Loading chats…" /></div>
+      ) : (
+        <div style={{ ...SURFACE, overflow: 'hidden' }}>
+          {shown.map((c) => {
+            const busy = addingId === c.id;
+            return (
+              <div key={c.id} className="ibx-chat" style={{ padding: '11px 16px', borderBottom: `1px solid ${C.line}` }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '0.88rem', color: C.ink }}>{c.fbName || 'Facebook customer'}</strong>
+                    <span style={{
+                      fontSize: '0.65rem', fontWeight: 700, padding: '1px 6px', borderRadius: 99,
+                      background: c.platform === 'instagram' ? '#fce7f3' : '#e0f2fe',
+                      color: c.platform === 'instagram' ? '#9d174d' : '#0369a1',
+                    }}>
+                      {c.platform === 'instagram' ? 'IG' : 'FB'}
+                    </span>
+                    <span style={{ fontSize: '0.72rem', color: C.muted }}>{dhakaTime(c.updatedAt)}</span>
+                    <a href={c.link} target="_blank" rel="noreferrer" style={{ fontSize: '0.73rem', color: C.blue, display: 'inline-flex', gap: 3, alignItems: 'center', textDecoration: 'none' }}>
+                      Open chat <ExternalLink size={11} />
+                    </a>
+                  </div>
+                  <div style={{ fontSize: '0.79rem', color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 2 }}>
+                    {c.lastFromPage ? 'You: ' : ''}{c.lastMessage || '—'}
+                  </div>
+                  {(c.name || c.phone || c.products.length > 0) && (
+                    <div style={{ fontSize: '0.77rem', color: C.ink, marginTop: 3 }}>
+                      {[c.name, c.phone, c.address, c.products.join(', ')].filter(Boolean).join(' · ')}
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+                  {c.draftStatus === 'confirmed' ? (
+                    <span style={{ fontSize: '0.74rem', fontWeight: 700, padding: '4px 10px', borderRadius: 99, background: '#dcfce7', color: '#166534' }}>
+                      Confirmed
+                    </span>
+                  ) : c.draftStatus === 'pending' || c.orderDate ? (
+                    <button type="button" onClick={() => onOpenReview(null)}
+                      style={{ ...btn('#fef3c7', '#92400e', '#fde68a'), padding: '5px 10px', fontSize: '0.75rem' }}>
+                      In Review · {shortDayLabel(c.orderDate || '', today)} →
+                    </button>
+                  ) : (
+                    <>
+                      <button type="button" disabled={busy || !today} onClick={() => pullToReview(c, today)}
+                        style={{ ...btn('#eff6ff', C.blue, '#bfdbfe'), padding: '5px 11px', fontSize: '0.76rem' }}>
+                        {busy ? <Loader2 size={12} className="spin" /> : <Plus size={12} />} Add to Review
+                      </button>
+                      <input type="date" aria-label="Pick order date" disabled={busy}
+                        onChange={(e) => e.target.value && pullToReview(c, e.target.value)}
+                        style={{ height: 30, border: '1px solid #d9dee6', borderRadius: 7, padding: '0 6px', fontSize: '0.75rem', background: '#fff', color: C.muted }} />
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {chats && !shown.length && (
+            <div style={{ padding: 28, textAlign: 'center', color: C.muted, fontSize: '0.85rem' }}>No chats match.</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Main Page ────────────────────────────────────────────────────────────────
 
 export function InboxOrdersView() {
   const [today, setToday] = useState('');
-  const [date, setDate] = useState('');
-  const [summary, setSummary] = useState<DaySummary>({});
-  const [drafts, setDrafts] = useState<Draft[] | null>(null);
+  const [queueDrafts, setQueueDrafts] = useState<Draft[] | null>(null);
+  const [queueLoading, setQueueLoading] = useState(false);
   const [confirmedOrders, setConfirmedOrders] = useState<Draft[] | null>(null);
   const [confirmedLoading, setConfirmedLoading] = useState(false);
   const [confirmedFilter, setConfirmedFilter] = useState<ConfirmedFilter>('all');
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [wooAdmin, setWooAdmin] = useState('');
-  const [tab, setTab] = useState<'pending' | 'skipped'>('pending');
-  const [mode, setMode] = useState<'confirmed' | 'days' | 'chats'>('confirmed');
-  const [loading, setLoading] = useState(false);
+  const [mode, setMode] = useState<'confirmed' | 'review' | 'chats'>('confirmed');
   const [scanning, setScanning] = useState(false);
   const [stores, setStores] = useState<PathaoStore[]>([]);
   const [storeId, setStoreId] = useState<number | null>(null);
-  const [message, setMessage] = useState('');
+  const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
+  const [liveNotice, setLiveNotice] = useState('');
   const [error, setError] = useState('');
+
+  const pulseRef = useRef<string>('');
 
   useEffect(() => {
     api<{ stores: PathaoStore[] }>('/api/pathao/stores')
@@ -1322,71 +1612,109 @@ export function InboxOrdersView() {
       .catch(() => {});
   }, []);
 
-  const loadSummary = useCallback(async () => {
-    const s = await api<{ today: string; days: DaySummary; wooAdmin?: string }>('/api/inbox-orders?summary=1');
-    setSummary(s.days); setToday(s.today); if (s.wooAdmin) setWooAdmin(s.wooAdmin);
-    return s.today;
-  }, []);
-
-  const loadConfirmed = useCallback(async () => {
-    setConfirmedLoading(true);
+  const loadConfirmed = useCallback(async (quiet = false) => {
+    if (!quiet) setConfirmedLoading(true);
     try {
       const r = await api<{ orders: Draft[]; catalog?: Product[]; today?: string }>('/api/inbox-orders?confirmed=1');
       setConfirmedOrders(r.orders);
       if (r.catalog?.length) setCatalog(r.catalog);
       if (r.today) setToday((t) => t || r.today!);
-    } catch (e) { setError((e as Error).message); }
-    finally { setConfirmedLoading(false); }
+    } catch (e) { if (!quiet) setError((e as Error).message); }
+    finally { if (!quiet) setConfirmedLoading(false); }
   }, []);
 
-  const loadDay = useCallback(async (d: string) => {
-    setLoading(true); setError('');
+  const loadQueue = useCallback(async (quiet = false) => {
+    if (!quiet) setQueueLoading(true);
     try {
-      const r = await api<{ drafts: Draft[]; catalog: Product[]; wooAdmin?: string }>(`/api/inbox-orders?date=${d}`);
-      setDrafts(r.drafts); setCatalog(r.catalog); if (r.wooAdmin) setWooAdmin(r.wooAdmin);
-    } catch (e) { setError((e as Error).message); }
-    finally { setLoading(false); }
+      const r = await api<{ drafts: Draft[]; catalog: Product[]; wooAdmin?: string; today?: string }>('/api/inbox-orders?queue=1');
+      setQueueDrafts(r.drafts);
+      if (r.catalog?.length) setCatalog(r.catalog);
+      if (r.wooAdmin) setWooAdmin(r.wooAdmin);
+      if (r.today) setToday((t) => t || r.today!);
+    } catch (e) { if (!quiet) setError((e as Error).message); }
+    finally { if (!quiet) setQueueLoading(false); }
   }, []);
 
   useEffect(() => {
     loadConfirmed();
-    loadSummary().then((t) => setDate((d) => d || t)).catch((e) => setError((e as Error).message));
-  }, [loadConfirmed, loadSummary]);
-  useEffect(() => { if (date) { setMessage(''); loadDay(date); } }, [date, loadDay]);
+    loadQueue();
+  }, [loadConfirmed, loadQueue]);
 
-  const scan = async () => {
-    setScanning(true); setError(''); setMessage('');
+  // Auto-refresh whenever Chrome plugin pushes a newly labeled chat from Business Suite
+  const checkPulse = useCallback(async (announce = true) => {
+    try {
+      const p = await api<{ today: string; latestUpdatedAt: string | null; pending: number; confirmed: number; skipped: number }>('/api/inbox-orders?pulse=1');
+      const sig = `${p.latestUpdatedAt ?? ''}|${p.pending}|${p.confirmed}|${p.skipped}`;
+      if (!pulseRef.current) {
+        pulseRef.current = sig;
+        if (p.today) setToday((t) => t || p.today);
+        return;
+      }
+      if (sig !== pulseRef.current) {
+        const prevPending = Number(pulseRef.current.split('|')[1] || 0);
+        pulseRef.current = sig;
+        await Promise.all([loadQueue(true), loadConfirmed(true)]);
+        if (announce && p.pending > prevPending) {
+          setLiveNotice(`New chat synced from Business Suite (${p.pending} waiting)`);
+        }
+      }
+    } catch {
+      // Ignore transient polling failures
+    }
+  }, [loadQueue, loadConfirmed]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') checkPulse(true);
+    }, 6000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkPulse(true);
+    };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [checkPulse]);
+
+  const scanDay = async (scanDate: string) => {
+    setScanning(true); setError(''); setLiveNotice('');
     try {
       const r = await api<{ chatsRead: number; found: number; added: number; updated: number; removed: number; failedChats: number }>(
-        '/api/inbox-orders/scan', { method: 'POST', body: JSON.stringify({ date }) },
+        '/api/inbox-orders/scan', { method: 'POST', body: JSON.stringify({ date: scanDate }) },
       );
-      setMessage(`Read ${r.chatsRead} chats · ${r.found} order${r.found === 1 ? '' : 's'} on ${dayLabel(date)}`
-        + (r.added ? ` · ${r.added} new` : '') + (r.removed ? ` · ${r.removed} moved to another date` : '')
-        + (r.failedChats ? ` · ${r.failedChats} chats couldn't be read` : ''));
-      await Promise.all([loadDay(date), loadSummary()]);
+      setLiveNotice(`Scanned ${r.chatsRead} chats · ${r.found} order${r.found === 1 ? '' : 's'} on ${shortDayLabel(scanDate, today)}`
+        + (r.added ? ` · ${r.added} new` : '') + (r.failedChats ? ` · ${r.failedChats} unreadable` : ''));
+      await Promise.all([loadQueue(true), loadConfirmed(true)]);
     } catch (e) { setError((e as Error).message); }
     finally { setScanning(false); }
   };
 
-  const onChanged = (d: Draft) => {
-    setDrafts((list) => list?.map((x) => (x.id === d.id ? d : x)) ?? null);
-    if (d.status === 'confirmed') loadConfirmed();
-    loadSummary().catch(() => {});
-  };
-  const onMoved = (conversationId: string, d: Draft | null, day: string | null) => {
-    setDrafts((list) => (list ?? []).flatMap((x) => (x.conversation_id === conversationId ? (d && d.order_date === date ? [d] : []) : [x])));
-    if (day && day !== date) setMessage(`Moved to ${dayLabel(day)}.`);
-    else if (!day) setMessage('Removed date tag.');
-    loadSummary().catch(() => {});
+  const onQueueChanged = (d: Draft) => {
+    if (d.status === 'confirmed' || d.status === 'trash' || d.status === 'cancelled') {
+      setQueueDrafts((list) => list?.filter((x) => x.id !== d.id) ?? null);
+      if (d.status === 'confirmed') loadConfirmed(true);
+    } else {
+      setQueueDrafts((list) => {
+        if (!list) return [d];
+        const exists = list.some((x) => x.id === d.id);
+        return exists ? list.map((x) => (x.id === d.id ? d : x)) : [d, ...list];
+      });
+    }
+    checkPulse(false);
   };
 
-  const dayCounts = useMemo(() => {
-    const c = { pending: 0, skipped: 0 };
-    for (const d of drafts ?? []) {
-      if (d.status === 'skipped') c.skipped++; else if (d.status === 'pending' || d.status === 'confirming') c.pending++;
-    }
-    return c;
-  }, [drafts]);
+  const onQueueMoved = (conversationId: string, d: Draft | null) => {
+    setQueueDrafts((list) => {
+      const base = (list ?? []).filter((x) => x.conversation_id !== conversationId || (d && x.id === d.id));
+      if (!d) return base;
+      const exists = base.some((x) => x.id === d.id);
+      return exists ? base.map((x) => (x.id === d.id ? d : x)) : [d, ...base];
+    });
+    if (d) setLiveNotice(`Moved to ${shortDayLabel(d.order_date, today)}.`);
+  };
 
   const kpi = useMemo(() => {
     let ready = 0, booked = 0, exchanges = 0, codTotal = 0, totalConfirmed = 0;
@@ -1397,36 +1725,28 @@ export function InboxOrdersView() {
       if (d.order_type === 'exchange') exchanges++;
       codTotal += draftCod(d);
     }
-    const waitingTotal = Object.values(summary).reduce((s, d) => s + (d.pending || 0), 0);
+    const waitingTotal = (queueDrafts ?? []).filter((d) => d.status === 'pending' || d.status === 'confirming').length;
     return { ready, booked, exchanges, codTotal, waitingTotal, totalConfirmed };
-  }, [confirmedOrders, summary]);
-
-  const quickDays = useMemo(() => {
-    if (!today) return [];
-    const set = new Set<string>([today, shiftDay(today, -1)]);
-    for (const [d, s] of Object.entries(summary)) {
-      if (s.pending > 0) set.add(d);
-    }
-    if (date) set.add(date);
-    return [...set].sort((a, b) => b.localeCompare(a)).slice(0, 6);
-  }, [today, summary, date]);
-
-  const shown = (drafts ?? []).filter((d) => (tab === 'pending' ? d.status === 'pending' || d.status === 'confirming' : d.status === 'skipped'));
+  }, [confirmedOrders, queueDrafts]);
 
   return (
     <section className="view is-active" id="inbox-orders-view" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <style>{`
-        .ibx-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; }
+        .ibx-split { display: grid; grid-template-columns: minmax(290px, 370px) minmax(0, 1fr); gap: 16px; align-items: start; }
         .ibx-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-        .ibx-line { display: grid; grid-template-columns: minmax(0, 1fr) 150px 58px 70px 28px; gap: 6px; align-items: start; }
-        .ibx-chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+        .ibx-line { display: grid; grid-template-columns: minmax(0, 1fr) 130px 56px 66px 26px; gap: 6px; align-items: start; }
+        .ibx-chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
         .ibx-mobile-cards { display: none; }
         .spin { animation: ibx-spin 1s linear infinite; }
         @keyframes ibx-spin { to { transform: rotate(360deg); } }
+        @media (max-width: 1120px) {
+          .ibx-review-inner { grid-template-columns: minmax(0, 1fr) !important; }
+        }
         @media (max-width: 900px) {
-          .ibx-grid { grid-template-columns: minmax(0, 1fr); }
+          .ibx-split { grid-template-columns: minmax(0, 1fr); }
+          .ibx-hide-mobile { display: none !important; }
           .ibx-chat { grid-template-columns: minmax(0, 1fr); }
-          .ibx-line { grid-template-columns: minmax(0, 1fr) 110px 52px; }
+          .ibx-line { grid-template-columns: minmax(0, 1fr) 105px 52px; }
           .ibx-line > :nth-child(4) { grid-column: 1 / 3; text-align: left !important; }
         }
         @media (max-width: 760px) {
@@ -1436,7 +1756,7 @@ export function InboxOrdersView() {
         @media (max-width: 520px) { .ibx-two { grid-template-columns: minmax(0, 1fr); } }
       `}</style>
 
-      {/* ── Top KPI strip (matches Orders tab) ───────────────────────────── */}
+      {/* ── Top KPI strip ──────────────────────────────────────────────────── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
         <KpiCard
           label="Ready for Pathao"
@@ -1457,15 +1777,10 @@ export function InboxOrdersView() {
         <KpiCard
           label="Needs review"
           icon={Clock}
-          value={kpi.waitingTotal.toLocaleString()}
+          value={queueDrafts ? kpi.waitingTotal.toLocaleString() : '—'}
           tone={kpi.waitingTotal > 0 ? 'warn' : undefined}
-          sub="Waiting in inbox drafts"
-          onClick={() => {
-            const firstWithWaiting = Object.entries(summary).filter(([, s]) => s.pending > 0).map(([d]) => d).sort((a, b) => b.localeCompare(a))[0];
-            if (firstWithWaiting) setDate(firstWithWaiting);
-            setTab('pending');
-            setMode('days');
-          }}
+          sub="Synced from inbox & plugin"
+          onClick={() => setMode('review')}
         />
         <KpiCard
           label="Confirmed COD"
@@ -1476,22 +1791,54 @@ export function InboxOrdersView() {
         />
       </div>
 
-      {/* ── Primary navigation ───────────────────────────────────────────── */}
+      {/* ── Primary navigation & live sync indicator ───────────────────────── */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
         <Segmented
           value={mode}
           onChange={setMode}
           options={[
             { id: 'confirmed', label: `Confirmed (${kpi.totalConfirmed})` },
-            { id: 'days', label: `Needs review (${kpi.waitingTotal})` },
-            { id: 'chats', label: 'All chats' },
+            { id: 'review', label: `Needs Review (${kpi.waitingTotal})` },
+            { id: 'chats', label: 'All Chats' },
           ]}
         />
-        <span style={{ fontSize: '0.76rem', color: '#64748b' }}>
-          Separate from WooCommerce · deducts WooCommerce stock on confirm
-        </span>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            type="button"
+            onClick={() => { loadQueue(true); loadConfirmed(true); setLiveNotice('Synced latest inbox updates'); }}
+            title="Auto-checks every 6 seconds for chats synced by the Chrome plugin. Click to refresh now."
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6, height: 30, padding: '0 10px',
+              borderRadius: 99, border: '1px solid #d1fae5', background: '#ecfdf5', color: '#065f46',
+              fontSize: '0.73rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+            }}
+          >
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981' }} />
+            Auto-sync live
+          </button>
+          <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+            Separate from WooCommerce · deducts stock on confirm
+          </span>
+        </div>
       </div>
 
+      {(liveNotice || error) && (
+        <div role="status" style={{
+          padding: '8px 14px', borderRadius: 10, fontSize: '0.8rem', fontWeight: 600,
+          background: error ? '#fef2f2' : '#eff6ff',
+          color: error ? '#b91c1c' : '#1d4ed8',
+          border: `1px solid ${error ? '#fecaca' : '#bfdbfe'}`,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        }}>
+          <span>{error || liveNotice}</span>
+          <button type="button" onClick={() => { setError(''); setLiveNotice(''); }} style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'inherit', opacity: 0.7 }}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* ── Active workspace view ──────────────────────────────────────────── */}
       {mode === 'confirmed' ? (
         <ConfirmedOrdersPanel
           orders={confirmedOrders}
@@ -1501,95 +1848,41 @@ export function InboxOrdersView() {
           stores={stores}
           storeId={storeId}
           onStoreChange={setStoreId}
-          onReload={loadConfirmed}
+          onReload={() => loadConfirmed(false)}
           onOrdersPatched={(patched) => {
             const byId = new Map(patched.map((x) => [x.id, x]));
             setConfirmedOrders((list) => list?.map((x) => byId.get(x.id) ?? x) ?? null);
           }}
-          onJumpDay={(d) => { setDate(d); setMode('days'); }}
           filter={confirmedFilter}
           onFilterChange={setConfirmedFilter}
         />
-      ) : mode === 'chats' ? (
-        <ChatsPanel
+      ) : mode === 'review' ? (
+        <ReviewQueuePanel
+          drafts={queueDrafts}
+          catalog={catalog}
+          wooAdmin={wooAdmin}
           today={today}
-          onDated={() => { loadSummary().catch(() => {}); if (date) loadDay(date); }}
-          onOpenDay={(d) => { setDate(d); setTab('pending'); setMode('days'); }}
+          loading={queueLoading}
+          storeId={storeId}
+          onChanged={onQueueChanged}
+          onMoved={onQueueMoved}
+          onScanDay={scanDay}
+          scanning={scanning}
+          initialSelectedId={selectedReviewId}
         />
       ) : (
-        <>
-          <div style={TOOLBAR}>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              {quickDays.map((d) => {
-                const s = summary[d];
-                const active = d === date;
-                return (
-                  <button key={d} type="button" onClick={() => setDate(d)}
-                    style={{
-                      height: 34, padding: '0 11px', borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit',
-                      display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.79rem', fontWeight: active ? 700 : 600,
-                      border: `1px solid ${active ? '#2563eb' : '#d9dee6'}`,
-                      background: active ? '#eff6ff' : '#fff',
-                      color: active ? '#1d4ed8' : '#334155',
-                    }}>
-                    <span>{d === today ? 'Today' : d === shiftDay(today, -1) ? 'Yesterday' : dayLabel(d)}</span>
-                    {s?.pending ? (
-                      <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '1px 6px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>
-                        {s.pending}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-              <input type="date" value={date} max={today ? shiftDay(today, 30) : undefined}
-                onChange={(e) => e.target.value && setDate(e.target.value)}
-                style={{ height: 34, border: '1px solid #d9dee6', borderRadius: 8, padding: '0 9px', fontSize: '0.8rem', background: '#fff', fontFamily: 'inherit' }} />
-              <button type="button" className="primary-action" style={CTRL} onClick={scan} disabled={scanning || !date}>
-                <RefreshCw size={13} className={scanning ? 'spin' : undefined} />
-                {scanning ? 'Reading…' : 'Read inbox'}
-              </button>
-            </div>
-
-            <div style={{ marginLeft: 'auto' }}>
-              <Segmented
-                value={tab}
-                onChange={setTab}
-                options={[
-                  { id: 'pending', label: `Waiting (${dayCounts.pending})` },
-                  { id: 'skipped', label: `Skipped (${dayCounts.skipped})` },
-                ]}
-              />
-            </div>
-          </div>
-
-          {(message || error) && (
-            <div role="status" style={{
-              padding: '9px 14px', borderRadius: 10, fontSize: '0.82rem', fontWeight: 600,
-              background: error ? '#fef2f2' : '#f0fdf4', color: error ? '#b91c1c' : '#15803d',
-              border: `1px solid ${error ? '#fecaca' : '#bbf7d0'}`,
-            }}>
-              {error || message}
-            </div>
-          )}
-
-          {loading && !drafts ? (
-            <div style={SURFACE}><LoadingState bare label="Loading drafts…" /></div>
-          ) : shown.length ? (
-            shown.map((d) => (
-              <DraftCard key={`${d.id}:${d.updated_at}`} draft={d} catalog={catalog} wooAdmin={wooAdmin} today={today}
-                storeId={storeId}
-                selected={false}
-                onToggleSelect={() => {}}
-                onChanged={onChanged} onMoved={onMoved} />
-            ))
-          ) : (
-            <EmptyState
-              icon={MessageCircle}
-              title={drafts && drafts.length === 0 ? `No drafts saved for ${date ? dayLabel(date) : 'this day'}` : `No ${tab} orders for ${date ? dayLabel(date) : 'this day'}`}
-              hint={drafts && drafts.length === 0 ? 'Click Read inbox to scan chats for this day, or check the Confirmed tab.' : undefined}
-            />
-          )}
-        </>
+        <ChatsPanel
+          today={today}
+          onAddedToReview={(draft, day) => {
+            loadQueue(true);
+            if (draft?.id) setSelectedReviewId(draft.id);
+            if (day) setLiveNotice(`Added to Needs Review (${shortDayLabel(day, today)})`);
+          }}
+          onOpenReview={(id) => {
+            if (id) setSelectedReviewId(id);
+            setMode('review');
+          }}
+        />
       )}
     </section>
   );

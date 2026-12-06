@@ -263,3 +263,11 @@ test('exchange orders ignore product prices and custom_total overrides COD total
     draftProblems({ name: 'Test', phone: '01712345678', address: 'Mirpur', delivery_charge: 0, order_type: 'new', items: [item] }, () => true),
   );
 });
+
+test('parseLabelDate never rolls old labels far into the future', async () => {
+  const { parseLabelDate } = await import('../extract');
+  assert.equal(parseLabelDate('11 Apr', '2026-12-06T12:00:00Z'), '2026-04-11');
+  assert.equal(parseLabelDate('15 Mar', '2026-12-06T12:00:00Z'), '2026-03-15');
+  assert.equal(parseLabelDate('Dec 6', '2026-12-06T12:00:00Z'), '2026-12-06');
+  assert.equal(parseLabelDate('Jan 2', '2026-12-28T12:00:00Z'), '2027-01-02');
+});

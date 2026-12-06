@@ -18,7 +18,7 @@ const ageHours = (local: string) => (Date.now() - Date.parse(`${local.slice(0, 1
 const zoneOf = (fee: number) => (fee <= 0 ? 'Unknown' : fee <= 80 ? 'Inside Dhaka' : fee <= 110 ? 'Dhaka suburbs' : 'Outside Dhaka');
 const pct = (arr: number[], p: number) => (arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : null);
 
-export const SETTING_KEYS = ['ops_daily_capacity', 'ops_lead_time_days', 'ops_sla_hours', 'ops_checklist'] as const;
+const SETTING_KEYS = ['ops_daily_capacity', 'ops_lead_time_days', 'ops_sla_hours', 'ops_checklist'] as const;
 
 async function opsSettings() {
   const { data } = await supabase.from('fin_settings').select('key, value').in('key', SETTING_KEYS as unknown as string[]);

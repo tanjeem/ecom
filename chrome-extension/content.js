@@ -4,6 +4,8 @@
   const STANDARD_FILTERS = new Set(['unread', 'priority', 'ad replies', 'follow up']);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  const MAX_FUTURE_LABEL_MS = 30 * 24 * 3600_000;
+
   function pickYear(month, day) {
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
     const now = Date.now();
@@ -13,6 +15,7 @@
     for (const year of [y - 1, y, y + 1]) {
       const d = new Date(Date.UTC(year, month - 1, day));
       if (d.getUTCMonth() !== month - 1) continue;
+      if (d.getTime() - now > MAX_FUTURE_LABEL_MS) continue;
       const gap = Math.abs(d.getTime() - now);
       if (gap < bestGap) { bestGap = gap; best = d.toISOString().slice(0, 10); }
     }
@@ -339,6 +342,11 @@
           ? (r.labelDates.at(-1)?.date || null)
           : (overrideDate || filter?.date || r.labelDates.at(-1)?.date || null);
         if (!targetDate) continue;
+        // During background scrolling without an active date filter, ignore very old stale date labels
+        if (!manual && !overrideDate && !filter) {
+          const ageMs = Date.now() - Date.parse(targetDate);
+          if (ageMs > 14 * 864e5 || ageMs < -14 * 864e5) continue;
+        }
         const key = `${r.platform}|${r.name}|${r.time || ''}|${targetDate}`;
         if (!manual && syncedRowKeys.has(key)) continue;
         candidates.push({
