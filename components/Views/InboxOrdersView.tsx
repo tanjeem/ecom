@@ -3,8 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MessageCircle, RefreshCw, Loader2, ExternalLink, CheckCircle, AlertTriangle,
-  Trash2, Plus, Undo2, Save, Search, X, Truck, Package, PackageCheck, Clock,
-  Coins, Send, ChevronLeft,
+  Trash2, Plus, Undo2, Save, Search, CalendarDays, X, Truck, Package, PackageCheck,
+  Clock, Coins, Send, ChevronLeft, ChevronRight, ChevronDown,
 } from 'lucide-react';
 import { KpiCard, Segmented, LoadingState, EmptyState } from '@/components/Finance/ui';
 import { PARCEL_STATUSES, parcelStatusColor } from '@/lib/orderStatus';
@@ -36,7 +36,8 @@ type ChatInspection = {
   draftStatus: Draft['status'] | null;
 };
 type ConfirmedFilter = 'all' | 'ready' | 'booked' | 'exchange' | 'cancelled' | 'trash';
-type QueueFilter = 'all' | 'ready' | 'incomplete' | 'skipped';
+type QueueFilter = 'all' | 'ready' | 'skipped';
+type DateFilterValue = 'all' | '7d' | string;
 
 // ── Shared styling & helpers ─────────────────────────────────────────────────
 
@@ -67,6 +68,16 @@ const shortDayLabel = (d: string, today: string) => {
 };
 const shiftDay = (d: string, n: number) => new Date(new Date(`${d}T00:00:00Z`).getTime() + n * 864e5).toISOString().slice(0, 10);
 const money = (n: number) => `৳${Math.round(n).toLocaleString()}`;
+
+function matchesDateFilter(orderDate: string, filter: DateFilterValue, today: string): boolean {
+  if (filter === 'all') return true;
+  if (filter === '7d') {
+    if (!today) return true;
+    const min = shiftDay(today, -6);
+    return orderDate >= min;
+  }
+  return orderDate === filter;
+}
 
 function problems(d: { name: string; phone: string; address: string; delivery: number; orderType: 'new' | 'exchange'; customTotal: string; items: Line[] }, catalog: Product[]): string | null {
   if (!d.name.trim()) return 'Add customer name';
@@ -120,15 +131,15 @@ function resolveLineDisplay(line: Line, catalog: Product[]) {
 function InboxOrderItems({ items, catalog }: { items: Line[]; catalog: Product[] }) {
   if (!items.length) return <span style={{ fontSize: '0.78rem', color: C.muted }}>No items</span>;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 200 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 190 }}>
       {items.map((line, idx) => {
         const { name, size, qty, image } = resolveLineDisplay(line, catalog);
         return (
           <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {image ? (
-              <img src={image} alt={name} style={{ width: 34, height: 34, objectFit: 'cover', borderRadius: 6, border: `1px solid ${C.line}`, flexShrink: 0, background: '#f8fafc' }} />
+              <img src={image} alt={name} style={{ width: 36, height: 36, objectFit: 'cover', borderRadius: 6, border: `1px solid ${C.line}`, flexShrink: 0, background: '#f8fafc' }} />
             ) : (
-              <div style={{ width: 34, height: 34, borderRadius: 6, border: `1px solid ${C.line}`, background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: '#94a3b8' }}>
+              <div style={{ width: 36, height: 36, borderRadius: 6, border: `1px solid ${C.line}`, background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: '#94a3b8' }}>
                 <Package size={14} />
               </div>
             )}
@@ -163,6 +174,210 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { data, status: res.status });
   return data as T;
+}
+
+// ── Visual Calendar + Presets Filter Popover ─────────────────────────────────
+
+const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+
+function CalendarDateFilter({
+  value,
+  onChange,
+  today,
+  dateCounts,
+}: {
+  value: DateFilterValue;
+  onChange: (next: DateFilterValue) => void;
+  today: string;
+  dateCounts: Record<string, number>;
+}) {
+  const [open, setOpen] = useState(false);
+  const initialBase = (/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : today) || new Date().toISOString().slice(0, 10);
+  const [viewMonth, setViewMonth] = useState(() => initialBase.slice(0, 7));
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) setViewMonth(value.slice(0, 7));
+    else if (today) setViewMonth(today.slice(0, 7));
+  }, [value, today]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const monthCells = useMemo(() => {
+    const [yStr, mStr] = viewMonth.split('-');
+    const year = Number(yStr);
+    const monthIdx = Number(mStr) - 1;
+    const first = new Date(Date.UTC(year, monthIdx, 1));
+    const offset = (first.getUTCDay() + 6) % 7; // Monday = 0
+    const start = new Date(Date.UTC(year, monthIdx, 1 - offset));
+    const cells: Array<{ iso: string; day: number; inMonth: boolean }> = [];
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(start.getTime() + i * 864e5);
+      cells.push({
+        iso: d.toISOString().slice(0, 10),
+        day: d.getUTCDate(),
+        inMonth: d.getUTCMonth() === monthIdx,
+      });
+    }
+    const labelMonth = first.toLocaleDateString('en-GB', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+    return { cells, labelMonth };
+  }, [viewMonth]);
+
+  const stepMonth = (delta: number) => {
+    const [yStr, mStr] = viewMonth.split('-');
+    const d = new Date(Date.UTC(Number(yStr), Number(mStr) - 1 + delta, 1));
+    setViewMonth(d.toISOString().slice(0, 7));
+  };
+
+  const activeText =
+    value === 'all' ? 'All dates'
+      : value === '7d' ? 'Last 7 days'
+        : `${shortDayLabel(value, today)}${dateCounts[value] ? ` (${dateCounts[value]})` : ''}`;
+
+  const isFiltered = value !== 'all';
+
+  return (
+    <div ref={wrapRef} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label="Filter by date or calendar"
+        style={{
+          height: 34, padding: '0 10px', borderRadius: 8,
+          border: `1px solid ${isFiltered ? '#93c5fd' : '#d9dee6'}`,
+          background: isFiltered ? '#eff6ff' : '#fff',
+          color: isFiltered ? '#1d4ed8' : '#334155',
+          fontSize: '0.8rem', fontWeight: isFiltered ? 700 : 600,
+          display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontFamily: 'inherit',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        <CalendarDays size={14} color={isFiltered ? '#2563eb' : '#64748b'} />
+        <span>{activeText}</span>
+        {isFiltered ? (
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label="Reset date filter"
+            onClick={(e) => { e.stopPropagation(); onChange('all'); setOpen(false); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); onChange('all'); setOpen(false); } }}
+            style={{ display: 'inline-flex', padding: 2, borderRadius: 99, color: '#2563eb' }}
+          >
+            <X size={12} />
+          </span>
+        ) : (
+          <ChevronDown size={13} color="#94a3b8" />
+        )}
+      </button>
+
+      {open && (
+        <div
+          className="ibx-cal-popover"
+          style={{
+            position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 70,
+            width: 292, maxWidth: 'calc(100vw - 24px)',
+            background: '#fff', border: `1px solid ${C.line}`, borderRadius: 12,
+            boxShadow: '0 12px 32px rgba(15,23,42,0.14)', padding: 12,
+          }}
+        >
+          {/* Quick date presets */}
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 10, paddingBottom: 10, borderBottom: `1px solid ${C.line}` }}>
+            {[
+              { id: 'all', label: 'All dates' },
+              ...(today ? [
+                { id: today, label: 'Today' },
+                { id: shiftDay(today, -1), label: 'Yesterday' },
+                { id: '7d', label: 'Last 7 days' },
+              ] : []),
+            ].map((p) => {
+              const active = value === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => { onChange(p.id); setOpen(false); }}
+                  style={{
+                    padding: '4px 9px', borderRadius: 7, fontSize: '0.73rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+                    border: `1px solid ${active ? '#2563eb' : C.line}`,
+                    background: active ? '#2563eb' : '#f8fafc',
+                    color: active ? '#fff' : '#334155',
+                  }}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Month header */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <button type="button" onClick={() => stepMonth(-1)} aria-label="Previous month"
+              style={{ width: 28, height: 28, borderRadius: 7, border: `1px solid ${C.line}`, background: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: C.ink }}>
+              <ChevronLeft size={14} />
+            </button>
+            <strong style={{ fontSize: '0.82rem', color: C.ink }}>{monthCells.labelMonth}</strong>
+            <button type="button" onClick={() => stepMonth(1)} aria-label="Next month"
+              style={{ width: 28, height: 28, borderRadius: 7, border: `1px solid ${C.line}`, background: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: C.ink }}>
+              <ChevronRight size={14} />
+            </button>
+          </div>
+
+          {/* Weekday labels */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, marginBottom: 4 }}>
+            {WEEKDAYS.map((w) => (
+              <div key={w} style={{ textAlign: 'center', fontSize: '0.66rem', fontWeight: 700, color: '#94a3b8', padding: '2px 0' }}>
+                {w}
+              </div>
+            ))}
+          </div>
+
+          {/* Days grid */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 3 }}>
+            {monthCells.cells.map((cell) => {
+              const count = dateCounts[cell.iso] ?? 0;
+              const isSelected = value === cell.iso;
+              const isToday = today === cell.iso;
+              return (
+                <button
+                  key={cell.iso}
+                  type="button"
+                  onClick={() => { onChange(cell.iso); setOpen(false); }}
+                  title={count ? `${cell.iso}: ${count} order${count === 1 ? '' : 's'}` : cell.iso}
+                  style={{
+                    position: 'relative', height: 34, borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit',
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                    border: isSelected ? '1px solid #2563eb' : isToday ? '1px solid #93c5fd' : '1px solid transparent',
+                    background: isSelected ? '#2563eb' : count > 0 && cell.inMonth ? '#f0f7ff' : 'transparent',
+                    color: isSelected ? '#fff' : !cell.inMonth ? '#cbd5e1' : count > 0 ? '#0f172a' : '#64748b',
+                    fontWeight: isSelected || count > 0 ? 700 : 500,
+                    fontSize: '0.76rem',
+                  }}
+                >
+                  <span style={{ lineHeight: 1 }}>{cell.day}</span>
+                  {count > 0 && (
+                    <span style={{
+                      fontSize: '0.56rem', lineHeight: 1, marginTop: 2, fontWeight: 800,
+                      color: isSelected ? '#dbeafe' : '#2563eb',
+                    }}>
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ── Tab 1: Confirmed Inbox Orders ────────────────────────────────────────────
@@ -218,7 +433,7 @@ function ConfirmedOrdersTable({
             disabled={busyId === d.id}
             onClick={() => onStatusChange(d.id, 'trash')}
             style={{
-              width: 24, height: 24, borderRadius: 6, border: `1px solid ${C.line}`,
+              width: 26, height: 26, borderRadius: 6, border: `1px solid ${C.line}`,
               background: '#fff', color: '#94a3b8', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
             }}
           >
@@ -231,7 +446,7 @@ function ConfirmedOrdersTable({
             disabled={busyId === d.id}
             onClick={() => onStatusChange(d.id, 'confirmed')}
             style={{
-              height: 24, padding: '0 7px', borderRadius: 6, border: '1px solid #cbd5e1',
+              height: 26, padding: '0 8px', borderRadius: 6, border: '1px solid #cbd5e1',
               background: '#f8fafc', color: C.ink, fontSize: '0.7rem', fontWeight: 700,
               display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer',
             }}
@@ -261,7 +476,7 @@ function ConfirmedOrdersTable({
             }}
             style={{
               background: '#f8fafc', color: pc, border: `1px solid ${C.line}`,
-              borderRadius: 6, padding: '3px 7px', fontSize: '0.74rem', fontWeight: 700,
+              borderRadius: 6, padding: '4px 7px', fontSize: '0.74rem', fontWeight: 700,
               cursor: 'pointer', outline: 'none', maxWidth: 160,
             }}
           >
@@ -285,32 +500,41 @@ function ConfirmedOrdersTable({
 
   return (
     <>
+      {/* Mobile Cards */}
       <div className="ibx-mobile-cards" style={{ ...SURFACE, overflow: 'hidden' }}>
+        {orders.length > 0 && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: `1px solid ${C.line}`, fontSize: '0.78rem', color: C.muted, background: '#fafbfd' }}>
+            <input type="checkbox" checked={allSelected} onChange={() => onToggleAll(allSelected ? [] : allIds)} style={{ width: 16, height: 16 }} />
+            Select all ({orders.length})
+          </label>
+        )}
         {orders.map((d) => {
           const cod = draftCod(d);
           const isSel = selected.includes(d.id);
           const refLabel = d.order_number || (d.woo_order_id ? `#${d.woo_order_id}` : '');
           return (
-            <div key={d.id} style={{ padding: 14, borderBottom: `1px solid ${C.line}`, background: isSel ? '#eff6ff' : undefined, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <input type="checkbox" checked={isSel} onChange={() => onToggle(d.id)} style={{ width: 16, height: 16 }} />
-                <strong style={{ fontSize: '0.9rem', color: C.ink }}>{d.name || d.fb_name || 'Customer'}</strong>
-                {refLabel && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: '#334155' }}>{refLabel}</span>}
-                {d.order_type === 'exchange' && <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>Exchange</span>}
-                <span style={{ marginLeft: 'auto', fontWeight: 800, fontSize: '0.92rem', color: C.ink }}>{money(cod)}</span>
-              </div>
-              <div style={{ fontSize: '0.78rem', color: C.muted, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <a href={`tel:${d.phone}`} style={{ color: C.blue, fontFamily: 'monospace', textDecoration: 'none' }}>{d.phone || '—'}</a>
-                <span>· {d.address || '—'}</span>
-              </div>
-              <InboxOrderItems items={d.items ?? []} catalog={catalog} />
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', paddingTop: 4 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {statusSelect(d)}
-                  <span style={{ fontSize: '0.71rem', color: d.stock_deducted ? C.green : C.muted, fontWeight: 600 }}>
-                    {d.stock_deducted ? 'Stock deducted' : 'Stock untouched'} · {shortDayLabel(d.order_date, today)}
-                  </span>
+            <div key={d.id} style={{ padding: 14, borderBottom: `1px solid ${C.line}`, background: isSel ? '#eff6ff' : undefined, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                <input type="checkbox" checked={isSel} onChange={() => onToggle(d.id)} style={{ width: 18, height: 18, marginTop: 2, flexShrink: 0 }} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <strong style={{ fontSize: '0.92rem', color: C.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name || d.fb_name || 'Customer'}</strong>
+                    <span style={{ fontWeight: 800, fontSize: '0.95rem', color: C.ink, flexShrink: 0 }}>{money(cod)}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, flexWrap: 'wrap' }}>
+                    {refLabel && <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#f1f5f9', color: '#334155', fontFamily: 'monospace' }}>{refLabel}</span>}
+                    {d.order_type === 'exchange' && <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#fef3c7', color: '#92400e' }}>Exchange</span>}
+                    <span style={{ fontSize: '0.73rem', color: C.muted }}>{shortDayLabel(d.order_date, today)}</span>
+                    <a href={`tel:${d.phone}`} style={{ color: C.blue, fontFamily: 'monospace', fontSize: '0.77rem', textDecoration: 'none' }}>{d.phone || '—'}</a>
+                  </div>
                 </div>
+              </div>
+
+              <div style={{ fontSize: '0.79rem', color: '#475569', lineHeight: 1.4 }}>{d.address || '—'}</div>
+              <InboxOrderItems items={d.items ?? []} catalog={catalog} />
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', paddingTop: 6, borderTop: `1px solid #f1f5f9` }}>
+                {statusSelect(d)}
                 {parcelControl(d)}
               </div>
             </div>
@@ -318,6 +542,7 @@ function ConfirmedOrdersTable({
         })}
       </div>
 
+      {/* Desktop Table */}
       <div className="table-wrap ibx-desktop-table" style={{ ...SURFACE, overflowX: 'auto' }}>
         <table style={{ width: '100%', minWidth: 1080, borderCollapse: 'collapse' }}>
           <thead>
@@ -415,7 +640,7 @@ function ConfirmedOrdersPanel({
   const [refreshing, setRefreshing] = useState(false);
   const [bookingId, setBookingId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [dateFilter, setDateFilter] = useState<'all' | string>('all');
+  const [dateFilter, setDateFilter] = useState<DateFilterValue>('all');
   const [selected, setSelected] = useState<string[]>([]);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -512,21 +737,23 @@ function ConfirmedOrdersPanel({
 
   const q = query.trim().toLowerCase();
   const list = orders ?? [];
-  const dates = useMemo(() => [...new Set(list.map((d) => d.order_date))].sort((a, b) => b.localeCompare(a)), [list]);
+
   const counts = useMemo(() => {
     let confirmed = 0, ready = 0, booked = 0, exchange = 0, cancelled = 0, trash = 0;
+    const dateCounts: Record<string, number> = {};
     for (const d of list) {
       if (d.status === 'cancelled') { cancelled++; continue; }
       if (d.status === 'trash') { trash++; continue; }
       confirmed++;
+      dateCounts[d.order_date] = (dateCounts[d.order_date] ?? 0) + 1;
       if (d.pathao_consignment_id) booked++; else ready++;
       if (d.order_type === 'exchange') exchange++;
     }
-    return { all: confirmed, ready, booked, exchange, cancelled, trash };
+    return { all: confirmed, ready, booked, exchange, cancelled, trash, dateCounts };
   }, [list]);
 
   const shown = list.filter((d) => {
-    if (dateFilter !== 'all' && d.order_date !== dateFilter) return false;
+    if (!matchesDateFilter(d.order_date, dateFilter, today)) return false;
     if (filter === 'cancelled') { if (d.status !== 'cancelled') return false; }
     else if (filter === 'trash') { if (d.status !== 'trash') return false; }
     else {
@@ -548,7 +775,7 @@ function ConfirmedOrdersPanel({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={TOOLBAR}>
+      <div style={TOOLBAR} className="ibx-toolbar">
         <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
           <div style={{ width: 'max-content' }}>
             <Segmented
@@ -566,27 +793,23 @@ function ConfirmedOrdersPanel({
           </div>
         </div>
 
-        <div style={{ position: 'relative', width: 210, minWidth: 150 }}>
-          <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search order #, name, phone…"
-            style={{ ...input, height: 34, paddingLeft: 29, paddingRight: query ? 26 : 10, fontSize: '0.8rem' }} />
-          {query && (
-            <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
-              style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2 }}>
-              <X size={13} />
-            </button>
-          )}
+        <div className="ibx-toolbar-filters" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', flex: '1 1 280px' }}>
+          <div style={{ position: 'relative', flex: '1 1 170px', minWidth: 140, maxWidth: 260 }}>
+            <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search order #, name, phone…"
+              style={{ ...input, height: 34, paddingLeft: 29, paddingRight: query ? 26 : 10, fontSize: '0.8rem' }} />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
+                style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2 }}>
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          <CalendarDateFilter value={dateFilter} onChange={setDateFilter} today={today} dateCounts={counts.dateCounts} />
         </div>
 
-        <select value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} aria-label="Filter by date"
-          style={{ height: 34, border: '1px solid #d9dee6', borderRadius: 8, padding: '0 10px', fontSize: '0.8rem', color: '#374151', background: '#fff' }}>
-          <option value="all">All dates</option>
-          {dates.map((d) => (
-            <option key={d} value={d}>{shortDayLabel(d, today)}</option>
-          ))}
-        </select>
-
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="ibx-toolbar-actions" style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <button type="button" className="secondary-action" style={CTRL} onClick={refreshPathao} disabled={refreshing || loading}>
             <Truck size={13} className={refreshing ? 'spin' : undefined} />
             {refreshing ? 'Syncing…' : 'Sync Pathao'}
@@ -642,24 +865,24 @@ function ConfirmedOrdersPanel({
       )}
 
       {selected.length > 0 && (
-        <div style={{
+        <div className="ibx-selection-bar" style={{
           position: 'fixed', bottom: 'var(--selection-bar-bottom, 24px)', left: '50%', transform: 'translateX(-50%)',
-          maxWidth: 'calc(100vw - 24px)', background: '#1e293b', color: '#f8fafc', borderRadius: 10,
-          padding: '12px 20px', display: 'flex', alignItems: 'center', gap: 12,
-          boxShadow: '0 4px 24px rgba(0,0,0,0.25)', zIndex: 50, whiteSpace: 'nowrap',
+          maxWidth: 'calc(100vw - 24px)', background: '#1e293b', color: '#f8fafc', borderRadius: 12,
+          padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'center',
+          boxShadow: '0 4px 24px rgba(0,0,0,0.28)', zIndex: 50,
         }}>
-          <span style={{ fontSize: '0.875rem' }}>
+          <span style={{ fontSize: '0.84rem' }}>
             <strong>{selected.length}</strong> selected · {money(selectedCod)}
           </span>
           {filter === 'trash' || filter === 'cancelled' ? (
             <>
               <button type="button" onClick={() => bulkStatus('confirmed')} disabled={!!bookingId}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#16a34a', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 14px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#16a34a', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 13px', fontSize: '0.8rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
                 <Undo2 size={13} /> Restore Confirmed
               </button>
               {filter === 'cancelled' && (
                 <button type="button" onClick={() => bulkStatus('trash')} disabled={!!bookingId}
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#dc2626', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 12px', fontSize: '0.8rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
                   <Trash2 size={13} /> Trash
                 </button>
               )}
@@ -668,17 +891,17 @@ function ConfirmedOrdersPanel({
             <>
               {selectedReadyCount > 0 && (
                 <button type="button" onClick={bookSelected} disabled={!!bookingId}
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 16px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 14px', fontSize: '0.8rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
                   <Send size={13} />
                   {bookingId === 'bulk' ? 'Booking…' : `Book Pathao (${selectedReadyCount})`}
                 </button>
               )}
               <button type="button" onClick={() => bulkStatus('cancelled')} disabled={!!bookingId}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#475569', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#475569', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 12px', fontSize: '0.8rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
                 Cancel
               </button>
               <button type="button" onClick={() => bulkStatus('trash')} disabled={!!bookingId}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: '0.82rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#dc2626', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 12px', fontSize: '0.8rem', fontWeight: 700, cursor: bookingId ? 'not-allowed' : 'pointer' }}>
                 <Trash2 size={13} /> Trash
               </button>
             </>
@@ -708,22 +931,22 @@ function ProductPicker({ catalog, value, onPick }: { catalog: Product[]; value?:
   return (
     <div ref={wrap} style={{ position: 'relative' }}>
       <button type="button" onClick={() => setOpen((o) => !o)}
-        style={{ ...input, display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left', cursor: 'pointer', borderColor: current ? '#d9dee6' : '#f0b5b5', minHeight: 36 }}>
-        {current?.image && <img src={current.image} alt="" style={{ width: 24, height: 24, objectFit: 'cover', borderRadius: 4 }} />}
+        style={{ ...input, display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left', cursor: 'pointer', borderColor: current ? '#d9dee6' : '#f0b5b5', minHeight: 38 }}>
+        {current?.image && <img src={current.image} alt="" style={{ width: 26, height: 26, objectFit: 'cover', borderRadius: 4 }} />}
         <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: current ? C.ink : C.red }}>
           {current ? current.name : 'Pick product…'}
         </span>
         <Search size={13} color="#9ca3af" />
       </button>
       {open && (
-        <div style={{ position: 'absolute', zIndex: 50, top: '100%', left: 0, right: 0, minWidth: 260, marginTop: 3, background: '#fff', border: `1px solid ${C.line}`, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.12)' }}>
+        <div style={{ position: 'absolute', zIndex: 50, top: '100%', left: 0, right: 0, minWidth: 250, maxWidth: 'calc(100vw - 36px)', marginTop: 3, background: '#fff', border: `1px solid ${C.line}`, borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.12)' }}>
           <div style={{ padding: 6, borderBottom: `1px solid ${C.line}` }}>
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products…" style={{ ...input, padding: '6px 8px' }} />
           </div>
           <div style={{ maxHeight: 260, overflowY: 'auto' }}>
             {hits.map((p) => (
               <button key={p.id} type="button" onClick={() => { onPick(p); setOpen(false); setQ(''); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '6px 10px', border: 'none', background: p.id === value ? '#eef4ff' : 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', opacity: p.inStock ? 1 : 0.55 }}>
+                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '7px 10px', border: 'none', background: p.id === value ? '#eef4ff' : 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', opacity: p.inStock ? 1 : 0.55 }}>
                 {p.image ? <img src={p.image} alt="" style={{ width: 38, height: 38, objectFit: 'cover', borderRadius: 5, flexShrink: 0 }} /> : <span style={{ width: 38, height: 38, background: '#f1f5f9', borderRadius: 5, flexShrink: 0 }} />}
                 <span style={{ flex: 1, minWidth: 0, fontSize: '0.82rem', fontWeight: 600, color: C.ink }}>
                   {p.name}{!p.inStock && <span style={{ color: C.red, fontWeight: 500 }}> · sold out</span>}
@@ -748,32 +971,32 @@ function ChatExcerpt({ messages, detailsAt }: { messages: Msg[]; detailsAt: stri
   const focusAt = detailsAt ? new Date(detailsAt).getTime() : NaN;
   const focusId = messages.find((m) => !m.fromPage && new Date(m.at).getTime() === focusAt)?.id;
   return (
-    <div ref={box} style={{ maxHeight: 360, overflowY: 'auto', background: '#f8fafc', border: `1px solid ${C.line}`, borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div ref={box} style={{ maxHeight: 420, overflowY: 'auto', background: '#f8fafc', border: `1px solid ${C.line}`, borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 7 }}>
       {messages.map((m) => (
         <div key={m.id} ref={m.id === focusId ? focus : undefined} style={{ alignSelf: m.fromPage ? 'flex-end' : 'flex-start', maxWidth: '88%' }}>
           {(m.text || m.links.length > 0) && (
             <div style={{
               background: m.fromPage ? '#dbe7ff' : '#fff', border: m.id === focusId ? `2px solid ${C.amber}` : `1px solid ${C.line}`,
-              borderRadius: 10, padding: '6px 10px', fontSize: '0.8rem', color: C.ink, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+              borderRadius: 10, padding: '7px 11px', fontSize: '0.81rem', color: C.ink, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
             }}>
               {m.text}
               {m.links.map((l) => (
-                <a key={l.url} href={l.url} target="_blank" rel="noreferrer" style={{ display: 'block', color: C.blue, fontSize: '0.74rem', marginTop: m.text ? 4 : 0 }}>
+                <a key={l.url} href={l.url} target="_blank" rel="noreferrer" style={{ display: 'block', color: C.blue, fontSize: '0.75rem', marginTop: m.text ? 4 : 0 }}>
                   🔗 {l.name || 'Shared link'}
                 </a>
               ))}
             </div>
           )}
           {m.images.length > 0 && (
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: m.fromPage ? 'flex-end' : 'flex-start', marginTop: 2 }}>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: m.fromPage ? 'flex-end' : 'flex-start', marginTop: 3 }}>
               {m.images.map((src) => (
                 <a key={src} href={src} target="_blank" rel="noreferrer">
-                  <img src={src} alt="Chat photo" style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 8, border: `1px solid ${C.line}` }} />
+                  <img src={src} alt="Chat photo" style={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 8, border: `1px solid ${C.line}` }} />
                 </a>
               ))}
             </div>
           )}
-          <div style={{ fontSize: '0.65rem', color: '#9ca3af', textAlign: m.fromPage ? 'right' : 'left', marginTop: 1 }}>
+          <div style={{ fontSize: '0.66rem', color: '#9ca3af', textAlign: m.fromPage ? 'right' : 'left', marginTop: 2 }}>
             {m.fromPage ? 'Page · ' : ''}{dhakaTime(m.at)}
           </div>
         </div>
@@ -783,7 +1006,7 @@ function ChatExcerpt({ messages, detailsAt }: { messages: Msg[]; detailsAt: stri
   );
 }
 
-// ── Draft Editor Detail Pane (right side of Needs Review split layout) ───────
+// ── Draft Editor Detail Pane ─────────────────────────────────────────────────
 
 function DraftReviewer({
   draft, catalog, wooAdmin, storeId, onChanged, onMoved, onBackMobile,
@@ -808,7 +1031,7 @@ function DraftReviewer({
     draft.custom_total !== null && draft.custom_total !== undefined ? String(draft.custom_total) : '',
   );
   const [orderDate, setOrderDate] = useState(draft.order_date);
-  const [showChat, setShowChat] = useState(true);
+  const [paneTab, setPaneTab] = useState<'form' | 'chat'>('form');
   const [busy, setBusy] = useState<'' | 'save' | 'confirm' | 'confirm_pathao' | 'skip' | 'trash' | 'date'>('');
   const [error, setError] = useState('');
   const [dupAsk, setDupAsk] = useState<'' | 'confirm' | 'confirm_pathao'>('');
@@ -876,11 +1099,11 @@ function DraftReviewer({
 
   if (draft.status === 'skipped') {
     return (
-      <div style={{ ...SURFACE, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ ...SURFACE, padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {onBackMobile && (
-              <button type="button" onClick={onBackMobile} style={{ ...btn('#f1f5f9', C.ink, C.line), padding: '5px 9px' }}>
+              <button type="button" onClick={onBackMobile} className="ibx-back-btn" style={{ ...btn('#f1f5f9', C.ink, C.line), padding: '6px 10px' }}>
                 <ChevronLeft size={14} /> Queue
               </button>
             )}
@@ -906,14 +1129,14 @@ function DraftReviewer({
       {/* Reviewer header */}
       <div style={{ padding: '12px 16px', borderBottom: `1px solid ${C.line}`, background: '#fafbfd', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         {onBackMobile && (
-          <button type="button" onClick={onBackMobile} style={{ ...btn('#fff', C.ink, C.line), padding: '5px 9px', fontSize: '0.75rem' }}>
-            <ChevronLeft size={14} /> Queue
+          <button type="button" onClick={onBackMobile} className="ibx-back-btn" style={{ ...btn('#fff', C.ink, C.line), padding: '6px 10px', fontSize: '0.76rem' }}>
+            <ChevronLeft size={14} /> Back
           </button>
         )}
-        <MessageCircle size={17} color={C.blue} />
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 800, fontSize: '0.95rem', color: C.ink, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span>{draft.fb_name || draft.name || 'Customer'}</span>
+        <MessageCircle size={17} color={C.blue} className="ibx-hide-sm" />
+        <div style={{ minWidth: 0, flex: '1 1 160px' }}>
+          <div style={{ fontWeight: 800, fontSize: '0.96rem', color: C.ink, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{draft.fb_name || draft.name || 'Customer'}</span>
             {draft.chat_link && (
               <a href={draft.chat_link} target="_blank" rel="noreferrer" style={{ fontSize: '0.74rem', color: C.blue, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, textDecoration: 'none' }}>
                 Open chat <ExternalLink size={11} />
@@ -921,32 +1144,43 @@ function DraftReviewer({
             )}
           </div>
           <div style={{ fontSize: '0.72rem', color: C.muted }}>
-            {draft.details_at ? `Phone sent ${dhakaTime(draft.details_at)}` : 'Added via label / chat tag'}
+            {draft.details_at ? `Phone sent ${dhakaTime(draft.details_at)}` : 'Added via chat label'}
           </div>
         </div>
 
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <input
             type="date"
             value={orderDate}
             disabled={busy === 'date'}
             onChange={(e) => e.target.value && changeDate(e.target.value)}
             title="Order date"
-            style={{ height: 30, border: '1px solid #d9dee6', borderRadius: 7, padding: '0 8px', fontSize: '0.76rem', background: '#fff', fontFamily: 'inherit', color: C.ink }}
+            style={{ height: 32, border: '1px solid #d9dee6', borderRadius: 7, padding: '0 8px', fontSize: '0.76rem', background: '#fff', fontFamily: 'inherit', color: C.ink }}
           />
-          <button type="button" onClick={() => setShowChat((s) => !s)}
-            style={{ ...btn('#fff', C.muted, C.line), padding: '5px 9px', fontSize: '0.74rem' }}>
-            {showChat ? 'Hide chat' : 'Show chat'}
-          </button>
           <button type="button" onClick={() => run('skip')} disabled={!!busy}
-            style={{ ...btn('#fff', C.ink, C.line), padding: '5px 10px', fontSize: '0.74rem' }}>
+            style={{ ...btn('#fff', C.ink, C.line), padding: '6px 10px', fontSize: '0.75rem' }}>
             Skip
           </button>
           <button type="button" onClick={() => run('trash')} disabled={!!busy} title="Move draft to Trash"
-            style={{ ...btn('#fef2f2', C.red, '#fecaca'), padding: '5px 8px', fontSize: '0.74rem' }}>
+            style={{ ...btn('#fef2f2', C.red, '#fecaca'), padding: '6px 9px', fontSize: '0.75rem' }}>
             <Trash2 size={13} />
           </button>
         </div>
+      </div>
+
+      {/* Form vs Chat tab bar (shown on < 1340px screens; side-by-side on wide screens) */}
+      <div className="ibx-pane-tabs" style={{ padding: '8px 16px', borderBottom: `1px solid ${C.line}`, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <Segmented
+          value={paneTab}
+          onChange={setPaneTab}
+          options={[
+            { id: 'form', label: 'Order Form' },
+            { id: 'chat', label: `Chat (${draft.excerpt.length})` },
+          ]}
+        />
+        <span style={{ fontSize: '0.74rem', fontWeight: 700, color: blocker ? C.amber : C.green }}>
+          {blocker ? blocker : `Ready · ${money(finalTotal)}`}
+        </span>
       </div>
 
       {/* Notices */}
@@ -971,9 +1205,9 @@ function DraftReviewer({
         </div>
       ) : null}
 
-      {/* Form + Optional Chat Split */}
-      <div style={{ padding: 16, display: 'grid', gridTemplateColumns: showChat ? 'minmax(0, 1.35fr) minmax(240px, 1fr)' : 'minmax(0, 1fr)', gap: 16, alignItems: 'start' }} className="ibx-review-inner">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+      {/* Form + Chat body */}
+      <div style={{ padding: 16 }} className="ibx-review-inner">
+        <div className={`ibx-form-pane ${paneTab === 'chat' ? 'ibx-pane-hidden' : ''}`} style={{ display: 'flex', flexDirection: 'column', gap: 11, minWidth: 0 }}>
           <div className="ibx-two">
             <div><label style={label}>Customer Name</label><input value={name} onChange={(e) => touch(setName)(e.target.value)} style={{ ...input, borderColor: name ? '#d9dee6' : '#f0b5b5' }} /></div>
             <div><label style={label}>Phone</label><input value={phone} onChange={(e) => touch(setPhone)(e.target.value)} inputMode="tel" style={{ ...input, borderColor: /^01[3-9]\d{8}$/.test(phone) ? '#d9dee6' : '#f0b5b5' }} /></div>
@@ -989,9 +1223,9 @@ function DraftReviewer({
           <div>
             <label style={label}>Products</label>
             {photos.length > 0 && !items.every((i) => i.productId) && (
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.72rem', color: C.muted }}>Sent in chat:</span>
-                {photos.map((src) => <a key={src} href={src} target="_blank" rel="noreferrer"><img src={src} alt="" style={{ width: 46, height: 46, objectFit: 'cover', borderRadius: 6, border: `1px solid ${C.line}` }} /></a>)}
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.72rem', color: C.muted }}>Customer sent:</span>
+                {photos.map((src) => <a key={src} href={src} target="_blank" rel="noreferrer"><img src={src} alt="" style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 6, border: `1px solid ${C.line}` }} /></a>)}
               </div>
             )}
             {items.map((line, idx) => {
@@ -1030,7 +1264,7 @@ function DraftReviewer({
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {([['new', 'New order'], ['exchange', 'Exchange (৳0)']] as const).map(([k, t]) => (
                   <button key={k} type="button" onClick={() => touch(setOrderType)(k)}
-                    style={{ ...btn(orderType === k ? (k === 'exchange' ? '#fef3c7' : '#eef4ff') : '#fff', orderType === k ? (k === 'exchange' ? '#92400e' : C.blue) : C.ink, orderType === k ? (k === 'exchange' ? '#f59e0b' : C.blue) : C.line), padding: '6px 10px', fontSize: '0.76rem', fontWeight: orderType === k ? 700 : 500 }}>
+                    style={{ ...btn(orderType === k ? (k === 'exchange' ? '#fef3c7' : '#eef4ff') : '#fff', orderType === k ? (k === 'exchange' ? '#92400e' : C.blue) : C.ink, orderType === k ? (k === 'exchange' ? '#f59e0b' : C.blue) : C.line), padding: '6px 10px', fontSize: '0.77rem', fontWeight: orderType === k ? 700 : 500 }}>
                     {t}
                   </button>
                 ))}
@@ -1041,7 +1275,7 @@ function DraftReviewer({
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {[{ v: 80, t: 'Dhaka' }, { v: 130, t: 'Outside' }, ...(orderType === 'exchange' ? [{ v: 0, t: 'Free' }] : [])].map((o) => (
                   <button key={o.v} type="button" onClick={() => touch(setDelivery)(o.v)}
-                    style={{ ...btn(delivery === o.v ? '#eef4ff' : '#fff', delivery === o.v ? C.blue : C.ink, delivery === o.v ? C.blue : (delivery || orderType === 'exchange' || customTotalVal !== null) ? C.line : '#f0b5b5'), padding: '6px 9px', fontSize: '0.76rem', fontWeight: delivery === o.v ? 700 : 500 }}>
+                    style={{ ...btn(delivery === o.v ? '#eef4ff' : '#fff', delivery === o.v ? C.blue : C.ink, delivery === o.v ? C.blue : (delivery || orderType === 'exchange' || customTotalVal !== null) ? C.line : '#f0b5b5'), padding: '6px 9px', fontSize: '0.77rem', fontWeight: delivery === o.v ? 700 : 500 }}>
                     {o.t} · ৳{o.v}
                   </button>
                 ))}
@@ -1064,7 +1298,7 @@ function DraftReviewer({
             </div>
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: '0.7rem', color: C.muted }}>Total to Collect</div>
-              <strong style={{ fontSize: '1.2rem', color: customTotalVal !== null ? '#5b21b6' : C.ink }}>{money(finalTotal)}</strong>
+              <strong style={{ fontSize: '1.22rem', color: customTotalVal !== null ? '#5b21b6' : C.ink }}>{money(finalTotal)}</strong>
             </div>
           </div>
 
@@ -1078,32 +1312,30 @@ function DraftReviewer({
           {error && <div style={{ color: C.red, fontSize: '0.8rem', fontWeight: 600 }}>{error}</div>}
         </div>
 
-        {showChat && (
-          <div>
-            <label style={label}>Conversation Preview</label>
-            <ChatExcerpt messages={draft.excerpt} detailsAt={draft.details_at} />
-          </div>
-        )}
+        <div className={`ibx-chat-pane ${paneTab === 'form' ? 'ibx-pane-hidden' : ''}`}>
+          <label style={label} className="ibx-chat-heading">Conversation History</label>
+          <ChatExcerpt messages={draft.excerpt} detailsAt={draft.details_at} />
+        </div>
       </div>
 
       {/* Action footer */}
-      <div style={{ padding: '12px 16px', borderTop: `1px solid ${C.line}`, background: '#f8fafc', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      <div className="ibx-action-footer" style={{ padding: '12px 16px', borderTop: `1px solid ${C.line}`, background: '#f8fafc', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <button type="button" onClick={() => run('confirm')} disabled={!!blocker || !!busy}
           title={blocker ?? 'Confirm & deduct WooCommerce stock (stays separate from WooCommerce orders)'}
-          style={{ ...btn(blocker ? '#9ccfb2' : C.green), cursor: blocker ? 'not-allowed' : 'pointer' }}>
+          style={{ ...btn(blocker ? '#9ccfb2' : C.green), cursor: blocker ? 'not-allowed' : 'pointer', minHeight: 38 }}>
           {busy === 'confirm' ? <Loader2 size={14} className="spin" /> : <CheckCircle size={14} />} Confirm Order
         </button>
         <button type="button" onClick={() => run('confirm_pathao')} disabled={!!blocker || !!busy}
           title={blocker ?? 'Confirm, deduct stock, and book Pathao immediately'}
-          style={{ ...btn(blocker ? '#f4a3b5' : '#e11d48'), cursor: blocker ? 'not-allowed' : 'pointer' }}>
-          {busy === 'confirm_pathao' ? <Loader2 size={14} className="spin" /> : <Truck size={14} />} Confirm &amp; Send to Pathao
+          style={{ ...btn(blocker ? '#f4a3b5' : '#e11d48'), cursor: blocker ? 'not-allowed' : 'pointer', minHeight: 38 }}>
+          {busy === 'confirm_pathao' ? <Loader2 size={14} className="spin" /> : <Truck size={14} />} Confirm &amp; Pathao
         </button>
         {dirty && (
-          <button type="button" onClick={() => run('save')} disabled={!!busy} style={btn('#fff', C.blue, C.line)}>
+          <button type="button" onClick={() => run('save')} disabled={!!busy} style={{ ...btn('#fff', C.blue, C.line), minHeight: 38 }}>
             {busy === 'save' ? <Loader2 size={14} className="spin" /> : <Save size={14} />} Save Draft
           </button>
         )}
-        {blocker && <span style={{ marginLeft: 'auto', fontSize: '0.76rem', color: C.amber, fontWeight: 600 }}>Needs: {blocker}</span>}
+        {blocker && <span className="ibx-blocker-note" style={{ marginLeft: 'auto', fontSize: '0.76rem', color: C.amber, fontWeight: 600 }}>Needs: {blocker}</span>}
       </div>
     </div>
   );
@@ -1128,7 +1360,7 @@ function ReviewQueuePanel({
   initialSelectedId?: string | null;
 }) {
   const [filter, setFilter] = useState<QueueFilter>('all');
-  const [dateFilter, setDateFilter] = useState<'all' | string>('all');
+  const [dateFilter, setDateFilter] = useState<DateFilterValue>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null);
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
@@ -1147,37 +1379,31 @@ function ReviewQueuePanel({
   }, [list, catalog]);
 
   const counts = useMemo(() => {
-    let all = 0, ready = 0, incomplete = 0, skipped = 0;
+    let all = 0, ready = 0, skipped = 0;
+    const dateCounts: Record<string, number> = {};
     for (const row of analyzed) {
       if (row.draft.status === 'skipped') { skipped++; continue; }
       all++;
-      if (row.blocker) incomplete++; else ready++;
+      dateCounts[row.draft.order_date] = (dateCounts[row.draft.order_date] ?? 0) + 1;
+      if (!row.blocker) ready++;
     }
-    return { all, ready, incomplete, skipped };
+    return { all, ready, skipped, dateCounts };
   }, [analyzed]);
-
-  const dates = useMemo(() => {
-    const relevant = analyzed
-      .filter((r) => (filter === 'skipped' ? r.draft.status === 'skipped' : r.draft.status !== 'skipped'))
-      .map((r) => r.draft.order_date);
-    return [...new Set(relevant)].sort((a, b) => b.localeCompare(a));
-  }, [analyzed, filter]);
 
   const q = query.trim().toLowerCase();
   const shown = useMemo(() => {
     return analyzed.filter(({ draft: d, blocker }) => {
-      if (dateFilter !== 'all' && d.order_date !== dateFilter) return false;
+      if (!matchesDateFilter(d.order_date, dateFilter, today)) return false;
       if (filter === 'skipped') { if (d.status !== 'skipped') return false; }
       else {
         if (d.status === 'skipped') return false;
         if (filter === 'ready' && blocker) return false;
-        if (filter === 'incomplete' && !blocker) return false;
       }
       if (!q) return true;
       return [d.name ?? '', d.fb_name ?? '', d.phone ?? '', d.address ?? '', ...(d.items ?? []).map((i) => i.product)]
         .some((v) => v.toLowerCase().includes(q));
     });
-  }, [analyzed, filter, dateFilter, q]);
+  }, [analyzed, filter, dateFilter, today, q]);
 
   useEffect(() => {
     if (!shown.length) {
@@ -1204,51 +1430,46 @@ function ReviewQueuePanel({
     }
   };
 
-  const scanTarget = dateFilter !== 'all' ? dateFilter : today;
+  const scanTarget = /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) ? dateFilter : today;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={TOOLBAR}>
+      <div style={TOOLBAR} className="ibx-toolbar">
         <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
           <div style={{ width: 'max-content' }}>
             <Segmented
               value={filter}
               onChange={(f) => setFilter(f)}
               options={[
-                { id: 'all', label: `All Waiting (${counts.all})` },
+                { id: 'all', label: `Waiting (${counts.all})` },
                 { id: 'ready', label: `Ready (${counts.ready})` },
-                { id: 'incomplete', label: `Missing Info (${counts.incomplete})` },
                 { id: 'skipped', label: `Skipped (${counts.skipped})` },
               ]}
             />
           </div>
         </div>
 
-        <div style={{ position: 'relative', width: 200, minWidth: 145 }}>
-          <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, phone…"
-            style={{ ...input, height: 34, paddingLeft: 29, paddingRight: query ? 26 : 10, fontSize: '0.8rem' }} />
-          {query && (
-            <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
-              style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2 }}>
-              <X size={13} />
-            </button>
-          )}
+        <div className="ibx-toolbar-filters" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', flex: '1 1 260px' }}>
+          <div style={{ position: 'relative', flex: '1 1 160px', minWidth: 135, maxWidth: 250 }}>
+            <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, phone…"
+              style={{ ...input, height: 34, paddingLeft: 29, paddingRight: query ? 26 : 10, fontSize: '0.8rem' }} />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
+                style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, padding: 2 }}>
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          <CalendarDateFilter value={dateFilter} onChange={setDateFilter} today={today} dateCounts={counts.dateCounts} />
         </div>
 
-        <select value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} aria-label="Filter queue by date"
-          style={{ height: 34, border: '1px solid #d9dee6', borderRadius: 8, padding: '0 10px', fontSize: '0.8rem', color: '#374151', background: '#fff' }}>
-          <option value="all">All dates ({shown.length})</option>
-          {dates.map((d) => (
-            <option key={d} value={d}>{shortDayLabel(d, today)}</option>
-          ))}
-        </select>
-
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div className="ibx-toolbar-actions" style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
           <button type="button" className="secondary-action" style={CTRL} onClick={() => scanTarget && onScanDay(scanTarget)} disabled={scanning || !scanTarget}
             title="Scan Meta inbox for order details on the selected date (or Today)">
             <RefreshCw size={13} className={scanning ? 'spin' : undefined} />
-            {scanning ? 'Scanning…' : dateFilter !== 'all' ? `Scan ${shortDayLabel(dateFilter, today)}` : 'Scan Today'}
+            {scanning ? 'Scanning…' : /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) ? `Scan ${shortDayLabel(dateFilter, today)}` : 'Scan Today'}
           </button>
         </div>
       </div>
@@ -1259,18 +1480,18 @@ function ReviewQueuePanel({
         <EmptyState
           icon={CheckCircle}
           title={filter === 'skipped' ? 'No skipped chats' : 'Nothing waiting to review'}
-          hint="New chats labeled on Meta Business Suite appear here automatically, or add any chat from All Chats."
+          hint="Chats labeled on Meta Business Suite appear here automatically, or pull any chat from All Chats."
         />
       ) : (
         <div className="ibx-split">
           {/* Left Queue List */}
           <div className={`ibx-queue-col ${mobileShowDetail ? 'ibx-hide-mobile' : ''}`}
-            style={{ ...SURFACE, overflow: 'hidden', maxHeight: '72vh', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ padding: '10px 14px', borderBottom: `1px solid ${C.line}`, background: '#fafbfd', fontSize: '0.73rem', fontWeight: 700, color: C.muted, display: 'flex', justifyContent: 'space-between' }}>
-              <span>{shown.length} IN QUEUE</span>
-              <span>Click to review</span>
+            style={{ ...SURFACE, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ padding: '10px 14px', borderBottom: `1px solid ${C.line}`, background: '#fafbfd', fontSize: '0.72rem', fontWeight: 700, color: C.muted, display: 'flex', justifyContent: 'space-between' }}>
+              <span>{shown.length} ORDER{shown.length === 1 ? '' : 'S'}</span>
+              <span>Tap to review</span>
             </div>
-            <div style={{ overflowY: 'auto', flex: 1 }}>
+            <div className="ibx-queue-scroll" style={{ overflowY: 'auto', flex: 1 }}>
               {shown.map(({ draft: d, blocker }) => {
                 const isActive = activeEntry?.draft.id === d.id;
                 const cod = draftCod(d);
@@ -1286,64 +1507,64 @@ function ReviewQueuePanel({
                     onClick={() => { setSelectedId(d.id); setMobileShowDetail(true); }}
                     onKeyDown={(e) => { if (e.key === 'Enter') { setSelectedId(d.id); setMobileShowDetail(true); } }}
                     style={{
-                      padding: '11px 14px',
+                      padding: '12px 14px',
                       borderBottom: `1px solid ${C.line}`,
                       borderLeft: isActive ? `3px solid ${C.blue}` : '3px solid transparent',
                       background: isActive ? '#eff6ff' : '#fff',
                       cursor: 'pointer',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: 4,
+                      gap: 5,
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <strong style={{ fontSize: '0.86rem', color: C.ink, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <strong style={{ fontSize: '0.88rem', color: C.ink, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {d.name || d.fb_name || 'Facebook Customer'}
                       </strong>
                       {d.order_type === 'exchange' && (
                         <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 5px', borderRadius: 4, background: '#fef3c7', color: '#92400e' }}>Exchange</span>
                       )}
-                      <span style={{ fontSize: '0.71rem', color: C.muted, flexShrink: 0 }}>
+                      <span style={{ fontSize: '0.72rem', color: C.muted, flexShrink: 0 }}>
                         {shortDayLabel(d.order_date, today)}
                       </span>
                     </div>
 
-                    <div style={{ fontSize: '0.76rem', color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <div style={{ fontSize: '0.77rem', color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {d.phone ? <span style={{ fontFamily: 'monospace', color: C.blue }}>{d.phone}</span> : <span style={{ color: C.amber }}>No phone</span>}
                       {itemsText ? ` · ${itemsText}` : ''}
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
                       {d.status === 'skipped' ? (
-                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#f1f5f9', color: C.muted }}>Skipped</span>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#f1f5f9', color: C.muted }}>Skipped</span>
                       ) : !blocker ? (
-                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#dcfce7', color: '#166534' }}>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#dcfce7', color: '#166534' }}>
                           Ready · {money(cod)}
                         </span>
                       ) : (
-                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#fef3c7', color: '#92400e' }}>
                           {blocker}
                         </span>
                       )}
 
-                      <div style={{ display: 'flex', gap: 4 }}>
+                      <div style={{ display: 'flex', gap: 5 }}>
                         {d.status !== 'skipped' ? (
                           <button type="button" title="Skip (not an order)" disabled={quickBusyId === d.id}
                             onClick={(e) => quickStatus(e, d.id, 'skipped')}
-                            style={{ border: `1px solid ${C.line}`, background: '#fff', borderRadius: 5, padding: '2px 6px', fontSize: '0.68rem', color: C.muted, cursor: 'pointer' }}>
+                            style={{ border: `1px solid ${C.line}`, background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: '0.7rem', color: C.muted, cursor: 'pointer' }}>
                             Skip
                           </button>
                         ) : (
                           <button type="button" title="Restore to Waiting" disabled={quickBusyId === d.id}
                             onClick={(e) => quickStatus(e, d.id, 'pending')}
-                            style={{ border: `1px solid ${C.line}`, background: '#fff', borderRadius: 5, padding: '2px 6px', fontSize: '0.68rem', color: C.blue, cursor: 'pointer' }}>
+                            style={{ border: `1px solid ${C.line}`, background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: '0.7rem', color: C.blue, cursor: 'pointer' }}>
                             Restore
                           </button>
                         )}
                         <button type="button" title="Move to Trash" aria-label="Move to Trash" disabled={quickBusyId === d.id}
                           onClick={(e) => quickStatus(e, d.id, 'trash')}
-                          style={{ border: `1px solid ${C.line}`, background: '#fff', borderRadius: 5, padding: '2px 5px', color: '#94a3b8', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
-                          <Trash2 size={11} />
+                          style={{ border: `1px solid ${C.line}`, background: '#fff', borderRadius: 6, padding: '3px 6px', color: '#94a3b8', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
+                          <Trash2 size={12} />
                         </button>
                       </div>
                     </div>
@@ -1374,7 +1595,7 @@ function ReviewQueuePanel({
   );
 }
 
-// ── Tab 3: All Chats (pick any conversation & pull into Review) ──────────────
+// ── Tab 3: All Chats ─────────────────────────────────────────────────────────
 
 function ChatsPanel({ today, onAddedToReview, onOpenReview }: {
   today: string;
@@ -1471,20 +1692,24 @@ function ChatsPanel({ today, onAddedToReview, onOpenReview }: {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={TOOLBAR}>
-        <Segmented
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { id: 'all', label: `All${chats ? ` (${chats.length})` : ''}` },
-            { id: 'phone', label: 'Has Phone' },
-            { id: 'dated', label: 'Tagged' },
-            { id: 'messenger', label: 'Messenger' },
-            { id: 'instagram', label: 'Instagram' },
-          ]}
-        />
+      <div style={TOOLBAR} className="ibx-toolbar">
+        <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
+          <div style={{ width: 'max-content' }}>
+            <Segmented
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { id: 'all', label: `All${chats ? ` (${chats.length})` : ''}` },
+                { id: 'phone', label: 'Has Phone' },
+                { id: 'dated', label: 'Tagged' },
+                { id: 'messenger', label: 'Messenger' },
+                { id: 'instagram', label: 'Instagram' },
+              ]}
+            />
+          </div>
+        </div>
 
-        <div style={{ position: 'relative', width: 220, minWidth: 160 }}>
+        <div style={{ position: 'relative', flex: '1 1 180px', minWidth: 150, maxWidth: 260 }}>
           <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, phone, message…"
             style={{ ...input, height: 34, paddingLeft: 29, paddingRight: query ? 26 : 10, fontSize: '0.8rem' }} />
@@ -1502,7 +1727,7 @@ function ChatsPanel({ today, onAddedToReview, onOpenReview }: {
           </span>
         )}
 
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="ibx-toolbar-actions" style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <select value={days} onChange={(e) => setDays(Number(e.target.value))}
             style={{ height: 34, border: '1px solid #d9dee6', borderRadius: 8, padding: '0 10px', fontSize: '0.8rem', color: '#374151', background: '#fff' }}>
             {[1, 3, 7, 14].map((d) => <option key={d} value={d}>Last {d === 1 ? '24 hours' : `${d} days`}</option>)}
@@ -1521,10 +1746,10 @@ function ChatsPanel({ today, onAddedToReview, onOpenReview }: {
           {shown.map((c) => {
             const busy = addingId === c.id;
             return (
-              <div key={c.id} className="ibx-chat" style={{ padding: '11px 16px', borderBottom: `1px solid ${C.line}` }}>
+              <div key={c.id} className="ibx-chat" style={{ padding: '12px 16px', borderBottom: `1px solid ${C.line}` }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <strong style={{ fontSize: '0.88rem', color: C.ink }}>{c.fbName || 'Facebook customer'}</strong>
+                    <strong style={{ fontSize: '0.9rem', color: C.ink }}>{c.fbName || 'Facebook customer'}</strong>
                     <span style={{
                       fontSize: '0.65rem', fontWeight: 700, padding: '1px 6px', borderRadius: 99,
                       background: c.platform === 'instagram' ? '#fce7f3' : '#e0f2fe',
@@ -1541,7 +1766,7 @@ function ChatsPanel({ today, onAddedToReview, onOpenReview }: {
                     {c.lastFromPage ? 'You: ' : ''}{c.lastMessage || '—'}
                   </div>
                   {(c.name || c.phone || c.products.length > 0) && (
-                    <div style={{ fontSize: '0.77rem', color: C.ink, marginTop: 3 }}>
+                    <div style={{ fontSize: '0.78rem', color: C.ink, marginTop: 3 }}>
                       {[c.name, c.phone, c.address, c.products.join(', ')].filter(Boolean).join(' · ')}
                     </div>
                   )}
@@ -1549,23 +1774,23 @@ function ChatsPanel({ today, onAddedToReview, onOpenReview }: {
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
                   {c.draftStatus === 'confirmed' ? (
-                    <span style={{ fontSize: '0.74rem', fontWeight: 700, padding: '4px 10px', borderRadius: 99, background: '#dcfce7', color: '#166534' }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 700, padding: '5px 10px', borderRadius: 99, background: '#dcfce7', color: '#166534' }}>
                       Confirmed
                     </span>
                   ) : c.draftStatus === 'pending' || c.orderDate ? (
                     <button type="button" onClick={() => onOpenReview(null)}
-                      style={{ ...btn('#fef3c7', '#92400e', '#fde68a'), padding: '5px 10px', fontSize: '0.75rem' }}>
+                      style={{ ...btn('#fef3c7', '#92400e', '#fde68a'), padding: '6px 10px', fontSize: '0.75rem' }}>
                       In Review · {shortDayLabel(c.orderDate || '', today)} →
                     </button>
                   ) : (
                     <>
                       <button type="button" disabled={busy || !today} onClick={() => pullToReview(c, today)}
-                        style={{ ...btn('#eff6ff', C.blue, '#bfdbfe'), padding: '5px 11px', fontSize: '0.76rem' }}>
+                        style={{ ...btn('#eff6ff', C.blue, '#bfdbfe'), padding: '6px 11px', fontSize: '0.77rem' }}>
                         {busy ? <Loader2 size={12} className="spin" /> : <Plus size={12} />} Add to Review
                       </button>
                       <input type="date" aria-label="Pick order date" disabled={busy}
                         onChange={(e) => e.target.value && pullToReview(c, e.target.value)}
-                        style={{ height: 30, border: '1px solid #d9dee6', borderRadius: 7, padding: '0 6px', fontSize: '0.75rem', background: '#fff', color: C.muted }} />
+                        style={{ height: 32, border: '1px solid #d9dee6', borderRadius: 7, padding: '0 6px', fontSize: '0.75rem', background: '#fff', color: C.muted }} />
                     </>
                   )}
                 </div>
@@ -1732,19 +1957,34 @@ export function InboxOrdersView() {
   return (
     <section className="view is-active" id="inbox-orders-view" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <style>{`
-        .ibx-split { display: grid; grid-template-columns: minmax(290px, 370px) minmax(0, 1fr); gap: 16px; align-items: start; }
+        .ibx-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+        .ibx-split { display: grid; grid-template-columns: minmax(290px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+        .ibx-queue-scroll { max-height: calc(100vh - 280px); min-height: 360px; }
+        .ibx-review-inner { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr); gap: 18px; align-items: start; }
+        .ibx-pane-tabs { display: none !important; }
+        .ibx-back-btn { display: none !important; }
         .ibx-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-        .ibx-line { display: grid; grid-template-columns: minmax(0, 1fr) 130px 56px 66px 26px; gap: 6px; align-items: start; }
+        .ibx-line { display: grid; grid-template-columns: minmax(0, 1fr) 128px 56px 66px 26px; gap: 6px; align-items: start; }
         .ibx-chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
         .ibx-mobile-cards { display: none; }
         .spin { animation: ibx-spin 1s linear infinite; }
         @keyframes ibx-spin { to { transform: rotate(360deg); } }
-        @media (max-width: 1120px) {
-          .ibx-review-inner { grid-template-columns: minmax(0, 1fr) !important; }
+
+        @media (max-width: 1320px) {
+          .ibx-review-inner { grid-template-columns: minmax(0, 1fr); }
+          .ibx-pane-tabs { display: flex !important; }
+          .ibx-pane-hidden { display: none !important; }
+          .ibx-chat-heading { display: none !important; }
+        }
+        @media (max-width: 1020px) {
+          .ibx-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
         }
         @media (max-width: 900px) {
           .ibx-split { grid-template-columns: minmax(0, 1fr); }
+          .ibx-queue-scroll { max-height: none; min-height: 0; }
           .ibx-hide-mobile { display: none !important; }
+          .ibx-back-btn { display: inline-flex !important; }
+          .ibx-detail-col { position: static !important; }
           .ibx-chat { grid-template-columns: minmax(0, 1fr); }
           .ibx-line { grid-template-columns: minmax(0, 1fr) 105px 52px; }
           .ibx-line > :nth-child(4) { grid-column: 1 / 3; text-align: left !important; }
@@ -1752,18 +1992,29 @@ export function InboxOrdersView() {
         @media (max-width: 760px) {
           .ibx-mobile-cards { display: block; }
           .ibx-desktop-table { display: none; }
+          .ibx-nav-note { display: none; }
+          .ibx-toolbar { padding: 9px !important; gap: 8px !important; }
+          .ibx-toolbar-actions { margin-left: 0 !important; width: 100%; justify-content: space-between; }
+          .ibx-toolbar-actions button { flex: 1; justify-content: center; }
+          .ibx-cal-popover { left: auto !important; right: 0 !important; }
+          .ibx-action-footer button { flex: 1; justify-content: center; }
+          .ibx-blocker-note { width: 100%; margin-left: 0 !important; text-align: center; }
         }
-        @media (max-width: 520px) { .ibx-two { grid-template-columns: minmax(0, 1fr); } }
+        @media (max-width: 560px) {
+          .ibx-kpi-grid { gap: 8px; }
+          .ibx-two { grid-template-columns: minmax(0, 1fr); }
+          .ibx-hide-sm { display: none !important; }
+        }
       `}</style>
 
       {/* ── Top KPI strip ──────────────────────────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
+      <div className="ibx-kpi-grid">
         <KpiCard
           label="Ready for Pathao"
           icon={PackageCheck}
           value={confirmedOrders ? kpi.ready.toLocaleString() : '—'}
           tone={kpi.ready > 0 ? 'warn' : undefined}
-          sub="Confirmed · not booked yet"
+          sub="Confirmed · ready to ship"
           onClick={() => { setMode('confirmed'); setConfirmedFilter('ready'); }}
         />
         <KpiCard
@@ -1771,7 +2022,7 @@ export function InboxOrdersView() {
           icon={Truck}
           value={confirmedOrders ? kpi.booked.toLocaleString() : '—'}
           tone={kpi.booked > 0 ? 'good' : undefined}
-          sub="Booked & tracked parcels"
+          sub="Tracked parcels"
           onClick={() => { setMode('confirmed'); setConfirmedFilter('booked'); }}
         />
         <KpiCard
@@ -1779,29 +2030,33 @@ export function InboxOrdersView() {
           icon={Clock}
           value={queueDrafts ? kpi.waitingTotal.toLocaleString() : '—'}
           tone={kpi.waitingTotal > 0 ? 'warn' : undefined}
-          sub="Synced from inbox & plugin"
+          sub="Inbox & plugin queue"
           onClick={() => setMode('review')}
         />
         <KpiCard
           label="Confirmed COD"
           icon={Coins}
           value={confirmedOrders ? money(kpi.codTotal) : '—'}
-          sub={`${kpi.exchanges} exchange${kpi.exchanges === 1 ? '' : 's'} · separate from Woo`}
+          sub={`${kpi.exchanges} exchange${kpi.exchanges === 1 ? '' : 's'} · separate`}
           onClick={() => { setMode('confirmed'); setConfirmedFilter('all'); }}
         />
       </div>
 
       {/* ── Primary navigation & live sync indicator ───────────────────────── */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-        <Segmented
-          value={mode}
-          onChange={setMode}
-          options={[
-            { id: 'confirmed', label: `Confirmed (${kpi.totalConfirmed})` },
-            { id: 'review', label: `Needs Review (${kpi.waitingTotal})` },
-            { id: 'chats', label: 'All Chats' },
-          ]}
-        />
+        <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
+          <div style={{ width: 'max-content' }}>
+            <Segmented
+              value={mode}
+              onChange={setMode}
+              options={[
+                { id: 'confirmed', label: `Confirmed (${kpi.totalConfirmed})` },
+                { id: 'review', label: `Needs Review (${kpi.waitingTotal})` },
+                { id: 'chats', label: 'All Chats' },
+              ]}
+            />
+          </div>
+        </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <button
@@ -1817,7 +2072,7 @@ export function InboxOrdersView() {
             <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981' }} />
             Auto-sync live
           </button>
-          <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+          <span className="ibx-nav-note" style={{ fontSize: '0.75rem', color: '#64748b' }}>
             Separate from WooCommerce · deducts stock on confirm
           </span>
         </div>
