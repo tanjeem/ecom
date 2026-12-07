@@ -41,9 +41,9 @@ export function pricingView(o: WooPricingOrder): PricingView {
   const ours = o.fee_lines.find(f => f.name === DISCOUNT_FEE);
   const blocked =
     o.status === 'trash' ? 'This order is in the Trash.'
-    : num(o.total_tax) > 0 ? 'This order has tax on it. Change its prices in WooCommerce.'
-    : o.shipping_lines.length > 1 ? 'This order has more than one delivery line. Change its prices in WooCommerce.'
-    : o.line_items.some(li => !li.quantity) ? 'This order has an item with no quantity. Change its prices in WooCommerce.'
+    : num(o.total_tax) > 0 ? 'This order has tax on it. Change its prices in the website admin.'
+    : o.shipping_lines.length > 1 ? 'This order has more than one delivery line. Change its prices in the website admin.'
+    : o.line_items.some(li => !li.quantity) ? 'This order has an item with no quantity. Change its prices in the website admin.'
     : null;
   return {
     items: o.line_items.map(li => {

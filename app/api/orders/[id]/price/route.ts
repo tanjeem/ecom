@@ -69,7 +69,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     try { await addWooOrderNote(id, priceNote(o, change, req.headers.get('x-auth-user'))); } catch { noted = false; }
 
     if (Math.abs(got - want) > 0.01) {
-      return NextResponse.json({ error: `WooCommerce saved a total of ৳${got.toLocaleString('en-IN')} instead of ৳${want.toLocaleString('en-IN')}. Check the order in WooCommerce.` }, { status: 502 });
+      return NextResponse.json({ error: `The website saved a total of ৳${got.toLocaleString('en-IN')} instead of ৳${want.toLocaleString('en-IN')}. Check the order in the website admin.` }, { status: 502 });
     }
     return NextResponse.json({ total: got, totalWas: view.total, noted, pathao: await pathaoInfo(saved) });
   } catch (e) {

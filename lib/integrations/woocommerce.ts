@@ -441,12 +441,16 @@ export async function createInboxWooOrder(payload: InboxOrderInput, extras: Inbo
         product_id: Number(l.productId),
         variation_id: l.variationId ? Number(l.variationId) : undefined,
         quantity: l.qty,
+        // The price typed on the order, not the catalogue price
+        ...(l.price > 0 ? { subtotal: (l.price * l.qty).toFixed(2), total: (l.price * l.qty).toFixed(2) } : {}),
       }))
     : undefined;
 
   const feeLines = hasWooIds
     ? undefined
     : lines.map((l) => ({ name: l.product, total: String(l.price * l.qty) }));
+
+  const shippingLine = extras.shippingLine ?? (deliveryCharge > 0 ? { title: "Delivery", total: deliveryCharge } : undefined);
 
   const created = await wooFetch<WooOrder>("/orders", {
     method: "POST",
@@ -459,12 +463,12 @@ export async function createInboxWooOrder(payload: InboxOrderInput, extras: Inbo
       shipping: { first_name: firstName, last_name: lastName, address_1: address, city, country: "BD" },
       line_items: lineItems,
       fee_lines:  feeLines,
-      ...(extras.shippingLine ? {
+      ...(shippingLine ? {
         shipping_lines: [{
-          method_id: extras.shippingLine.methodId ?? "flat_rate",
-          ...(extras.shippingLine.instanceId ? { instance_id: extras.shippingLine.instanceId } : {}),
-          method_title: extras.shippingLine.title,
-          total: String(extras.shippingLine.total),
+          method_id: shippingLine.methodId ?? "flat_rate",
+          ...(shippingLine.instanceId ? { instance_id: shippingLine.instanceId } : {}),
+          method_title: shippingLine.title,
+          total: String(shippingLine.total),
         }],
       } : {}),
       meta_data: [
@@ -474,7 +478,6 @@ export async function createInboxWooOrder(payload: InboxOrderInput, extras: Inbo
         { key: "product_text",     value: productText },
         { key: "pathao_status",    value: "Ready" },
         { key: "pathao_payable",   value: String(codPayable) },
-        ...(deliveryCharge > 0 && !extras.shippingLine ? [{ key: "pathao_delivery_fee", value: String(deliveryCharge) }] : []),
         ...(extras.meta ?? []),
       ],
     }),
@@ -920,7 +923,7 @@ export async function setWooMenuOrder(updates: { id: number; menuOrder: number }
       body: JSON.stringify({ update: updates.slice(i, i + 100).map((u) => ({ id: u.id, menu_order: u.menuOrder })) }),
     });
     const failed = (res.update || []).filter((r) => r.error);
-    if (failed.length) throw new Error(`WooCommerce refused ${failed.length} product(s): ${failed[0].error!.message}`);
+    if (failed.length) throw new Error(`The website refused ${failed.length} product(s): ${failed[0].error!.message}`);
     saved += (res.update || []).length;
   }
   return saved;
@@ -956,7 +959,7 @@ export async function saveWooCatalogChanges(productId: number, changes: CatalogC
       body: JSON.stringify({ update: sizes.map((c) => ({ id: c.variationId, ...body(c) })) }),
     });
     const failed = (res.update || []).filter((r) => r.error);
-    if (failed.length) throw new Error(`WooCommerce refused ${failed.length} size(s): ${failed[0].error!.message}`);
+    if (failed.length) throw new Error(`The website refused ${failed.length} size(s): ${failed[0].error!.message}`);
   }
 }
 
@@ -1028,7 +1031,7 @@ export async function createWooProduct(input: NewProductInput): Promise<{ id: nu
   const failed = (res.create || []).filter((r) => r.error);
   if (failed.length) {
     await wooFetch(`/products/${product.id}`, { method: "PUT", body: JSON.stringify({ status: "draft" }) }).catch(() => {});
-    return { id: product.id, link: product.permalink, warning: `${failed.length} size(s) couldn’t be created (${failed[0].error!.message}), so it was saved as a draft. Fix it in WooCommerce.` };
+    return { id: product.id, link: product.permalink, warning: `${failed.length} size(s) couldn’t be created (${failed[0].error!.message}), so it was saved as a draft. Fix it in the website admin.` };
   }
   return { id: product.id, link: product.permalink };
 }
