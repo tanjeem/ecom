@@ -1,5 +1,6 @@
 import type { PathaoPortalOrder } from '../integrations/pathao';
 import { pathaoStage } from '../orders/pathaoStatus';
+import { isCodOf } from '../orders/codAmount';
 import { draftCodTotal } from './draftEdits';
 import type { DraftRow } from './scan';
 
@@ -63,7 +64,7 @@ export function findPortalMatchForDraft(
 
   if (!phoneCandidates.length) return null;
   const sorted = [...phoneCandidates].sort((a, b) => b.order_created_at.localeCompare(a.order_created_at));
-  const exactCod = sorted.filter((p) => Math.abs((Number(p.order_amount) || 0) - cod) <= 1);
+  const exactCod = sorted.filter((p) => isCodOf(Number(p.order_amount) || 0, cod));
   if (exactCod.length) return exactCod[0];
   return sorted.length === 1 || draft.order_type === 'exchange' ? sorted[0] : null;
 }

@@ -20,6 +20,7 @@ import { getPathaoPortalOrders, type PathaoPortalOrder } from '@/lib/integration
 import { batchUpdateWooOrders, getWooOrdersForSync, type WooSyncOrder as WooOrder } from '@/lib/integrations/woocommerce';
 import { canMoveTo, pathaoLabel, pathaoStage, wooStatusForStage } from './pathaoStatus';
 import { rememberParcelAmounts } from './parcelAmounts';
+import { isCodOf } from './codAmount';
 
 const OPEN_STATUSES = ['pending', 'processing', 'on-hold', 'packed', 'dispatched'];
 
@@ -104,14 +105,14 @@ export async function syncOrdersWithPathao({ dryRun = false, history = false } =
       if (candidate) {
         const pPhone = phone10(candidate.recipient_phone);
         const phoneOk = pPhone && phone10(o.phone) === pPhone;
-        const amountOk = !pPhone && Math.abs((Number(candidate.order_amount) || 0) - o.total) <= 1;
+        const amountOk = !pPhone && isCodOf(Number(candidate.order_amount) || 0, o.total);
         if (phoneOk || amountOk) { parcel = candidate; how = 'order-id'; }
         else report.refused.push({ id: o.id, number: o.number, consignmentId: candidate.order_consignment_id, reason: pPhone ? 'phone differs' : 'amount differs' });
       }
     }
 
     if (!parcel && !o.consignmentId && phone10(o.phone)) {
-      const strong = nearbyByPhone(o, 7).filter(p => Math.abs((Number(p.order_amount) || 0) - o.total) <= 1);
+      const strong = nearbyByPhone(o, 7).filter(p => isCodOf(Number(p.order_amount) || 0, o.total));
       if (strong.length === 1) { parcel = strong[0]; how = 'phone+amount'; }
     }
 

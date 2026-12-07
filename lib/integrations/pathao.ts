@@ -1,6 +1,7 @@
 import type { CommerceOrder } from "@/lib/types/commerce";
 import { hasEnv, requiredPathaoEnv } from "./env";
 import { getWooOrdersInRange } from "./woocommerce";
+import { codAmount } from "../orders/codAmount";
 import fs from 'fs';
 import path from 'path';
 
@@ -831,7 +832,7 @@ export async function createPathaoOrder(order: CommerceOrder, storeId?: number) 
     item_quantity: 1,
     item_weight: Number(process.env.PATHAO_ITEM_WEIGHT || 0.5),
     item_description: Array.isArray(order.items) ? order.items.join(", ") : String(order.items || ""),
-    amount_to_collect: Number(order.payable || order.total || 0),
+    amount_to_collect: codAmount(Number(order.payable || order.total || 0)),
   };
 
   const OPTIONAL = new Set(["special_instruction"]);
@@ -994,7 +995,7 @@ export async function bulkCreatePathaoOrders(orders: CommerceOrder[], storeId?: 
         item_quantity: 1,
         item_weight: Number(process.env.PATHAO_ITEM_WEIGHT || 0.5),
         item_description: Array.isArray(order.items) ? order.items.join(", ") : String(order.items || ""),
-        amount_to_collect: Number(order.payable || order.total || 0),
+        amount_to_collect: codAmount(Number(order.payable || order.total || 0)),
       };
     })),
   };
