@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw, Download, Send, X, ChevronLeft, ChevronRight, PackageCheck, Truck, CheckCircle2, RotateCcw, Trash2, Undo2, Pencil } from 'lucide-react';
 import { PriceEditor } from '@/components/Orders/PriceEditor';
 import { InboxOrderForm, BulkOrderForm, type InboxOrderData } from '@/components/Orders/InboxOrderForm';
-import { OrdersTable } from '@/components/Orders/OrdersTable';
+import { OrdersTable, fmtDateTime } from '@/components/Orders/OrdersTable';
 import { PathaoSyncPanel } from '@/components/Orders/PathaoSyncPanel';
 import type { SyncReport } from '@/lib/orders/pathaoSync';
 import type { CommerceOrder, OrderStatus } from '@/lib/types/commerce';
@@ -30,7 +30,7 @@ function exportCSV(orders: CommerceOrder[]) {
   const headers = ['Order','Date','Customer','Phone','City','Items','Payment','Status','Pathao','Consignment','Payable','Total'];
   const rows = orders.map((o) => [
     o.id,
-    (o.dateCreated || '').slice(0, 10),
+    (o.dateCreated || '').slice(0, 16).replace('T', ' '),
     `"${o.customer}"`,
     o.phone,
     o.city,
@@ -127,7 +127,7 @@ function OrderDetailPanel({
           <div>
             <div style={{ fontSize: '1rem', fontWeight: 800, color: '#111827' }}>{order.id}</div>
             <div style={{ fontSize: '0.78rem', color: '#6b7280', marginTop: 2 }}>
-              {order.source} · {(order.dateCreated || '').slice(0, 10) || ''}
+              {order.source} · {fmtDateTime(order.dateCreated)}
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

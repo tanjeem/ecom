@@ -18,10 +18,12 @@ interface OrdersTableProps {
   readonly onRestoreOrder: (order: CommerceOrder) => void;
 }
 
-function fmtDate(iso?: string): string {
+/** Order date and time, e.g. "7 Dec, 6:06 pm". The website sends shop (Dhaka) time with no zone, so it shows as sent. */
+export function fmtDateTime(iso?: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return `${day}, ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase()}`;
 }
 
 /** Strip non-digit chars and normalise to 01XXXXXXXXX */
@@ -204,7 +206,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
               style={{ marginTop: 3, width: 18, height: 18, flexShrink: 0 }} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>{order.id} <span style={{ fontWeight: 500, color: '#94a3b8', fontSize: '0.75rem' }}>· {fmtDate(order.dateCreated)}</span></span>
+                <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>{order.id} <span style={{ fontWeight: 500, color: '#94a3b8', fontSize: '0.75rem' }}>· {fmtDateTime(order.dateCreated)}</span></span>
                 {statusSelect(order)}
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
@@ -263,7 +265,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
 
                 <td style={{ whiteSpace: 'nowrap' }}>
                   <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>{order.id}</div>
-                  <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: 2 }}>{fmtDate(order.dateCreated)}</div>
+                  <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: 2 }}>{fmtDateTime(order.dateCreated)}</div>
                 </td>
                 <td style={{ fontSize: '0.875rem', fontWeight: 500, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={order.customer}>{order.customer}</td>
 
