@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createPathaoOrder } from "@/lib/integrations/pathao";
-import { updateWooOrderPathaoMeta } from "@/lib/integrations/woocommerce";
+import { claimWooOrderBooking, releaseWooOrderBooking, updateWooOrderPathaoMeta } from "@/lib/integrations/woocommerce";
 import type { CommerceOrder } from "@/lib/types/commerce";
 import { dashboardCache } from "@/lib/cache";
 
@@ -22,8 +22,20 @@ export async function POST(request: NextRequest) {
 
     const results = await Promise.allSettled(
       orders.map(async (order) => {
-        const pathao = await createPathaoOrder(order, storeId);
-        await updateWooOrderPathaoMeta(order.wooId, pathao.consignmentId, pathao.status, pathao.deliveryFee);
+        // The website admin can book too: whoever claims the order first books it
+        await claimWooOrderBooking(order.wooId);
+        let pathao;
+        try {
+          pathao = await createPathaoOrder(order, storeId);
+        } catch (e) {
+          await releaseWooOrderBooking(order.wooId).catch(() => {});
+          throw e;
+        }
+        try {
+          await updateWooOrderPathaoMeta(order.wooId, pathao.consignmentId, pathao.status, pathao.deliveryFee);
+        } catch {
+          throw new Error(`Booked with Pathao (${pathao.consignmentId}), but the website could not be updated. Do not book it again.`);
+        }
         return { orderId: order.id, wooId: order.wooId, consignmentId: pathao.consignmentId, status: pathao.status, deliveryFee: pathao.deliveryFee };
       }),
     );

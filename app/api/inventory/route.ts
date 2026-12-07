@@ -40,7 +40,7 @@ async function wooFetch<T>(endpoint: string): Promise<T> {
   const auth = Buffer.from(
     `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`
   ).toString("base64");
-  const res = await fetch(`${getWooBaseURL()}/wp-json/wc/v3${endpoint}`, {
+  const res = await fetch(`${getWooBaseURL()}/api/dashboard/v1${endpoint}`, {
     headers: { Authorization: `Basic ${auth}`, Accept: "application/json" },
     cache: "no-store",
   });

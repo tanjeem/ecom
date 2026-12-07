@@ -4,6 +4,8 @@ export type OrderStatus = "paid" | "packed" | "dispatched" | "hold" | "returned"
 export type CommerceOrder = {
   id: string;
   wooId: number;
+  /** The order's page in the website admin. */
+  adminUrl?: string;
   source: string;
   customer: string;
   phone: string;

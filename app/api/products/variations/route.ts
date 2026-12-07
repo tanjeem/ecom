@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const res = await fetch(
-      `${base}/wp-json/wc/v3/products/${productId}/variations?per_page=50`,
+      `${base}/api/dashboard/v1/products/${productId}/variations?per_page=50`,
       { headers: { Authorization: `Basic ${auth}`, Accept: "application/json" }, cache: "no-store" },
     );
     if (!res.ok) return NextResponse.json({ variations: [] });

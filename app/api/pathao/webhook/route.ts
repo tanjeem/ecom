@@ -26,7 +26,7 @@ function wooBase() {
  * carries the "booked by us" marker, if any.
  */
 async function getOrderPathaoMeta(orderId: number): Promise<{ consignmentId: string | null; bookedByUs: boolean; wooStatus: string | null }> {
-  const res = await fetch(`${wooBase()}/wp-json/wc/v3/orders/${orderId}`, {
+  const res = await fetch(`${wooBase()}/api/dashboard/v1/orders/${orderId}`, {
     headers: { Authorization: `Basic ${wooAuth()}`, Accept: 'application/json' },
     cache: 'no-store',
   });
@@ -71,7 +71,7 @@ async function findWooOrderId(consignmentId: string, merchantOrderId?: string): 
 
   // Fallback: search by meta key — still requires the booked-by-us marker
   const res = await fetch(
-    `${wooBase()}/wp-json/wc/v3/orders?meta_key=ptc_consignment_id&meta_value=${encodeURIComponent(consignmentId)}&per_page=5`,
+    `${wooBase()}/api/dashboard/v1/orders?meta_key=ptc_consignment_id&meta_value=${encodeURIComponent(consignmentId)}&per_page=5`,
     { headers: { Authorization: `Basic ${wooAuth()}`, Accept: 'application/json' }, cache: 'no-store' },
   );
   if (!res.ok) return null;
@@ -121,7 +121,7 @@ async function updateWooOrderMeta(orderId: number, consignmentId: string, status
     { key: 'pathao_status', value: label },
   ];
 
-  const res = await fetch(`${wooBase()}/wp-json/wc/v3/orders/${orderId}`, {
+  const res = await fetch(`${wooBase()}/api/dashboard/v1/orders/${orderId}`, {
     method: 'PUT',
     headers: {
       Authorization: `Basic ${wooAuth()}`,

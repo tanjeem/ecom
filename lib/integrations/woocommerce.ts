@@ -16,6 +16,7 @@ type WooOrder = {
   payment_method?: string;
   payment_method_title?: string;
   customer_note?: string;
+  admin_url?: string;
   billing?: {
     first_name?: string;
     last_name?: string;
@@ -55,7 +56,7 @@ async function wooFetch<T>(endpoint: string, options: RequestInit = {}): Promise
     `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`,
   ).toString("base64");
 
-  const response = await fetch(`${getWooBaseURL()}/wp-json/wc/v3${endpoint}`, {
+  const response = await fetch(`${getWooBaseURL()}/api/dashboard/v1${endpoint}`, {
     ...options,
     headers: {
       Authorization: `Basic ${auth}`,
@@ -100,21 +101,21 @@ export async function getWooOrdersInRange(after: string, before: string): Promis
   return all;
 }
 
-export type WooOrderByPhone = { id: number; status: string; total: string; date: string; phone: string };
+export type WooOrderByPhone = { id: number; number?: string; status: string; total: string; date: string; phone: string };
 
 /** Orders created in [after, before) with their billing phone (last 11 digits), for duplicate checks. */
 export async function getWooOrdersWithPhones(after: string, before: string): Promise<WooOrderByPhone[]> {
-  type Row = { id: number; status: string; total: string; date_created: string; billing?: { phone?: string } };
+  type Row = { id: number; number?: string; status: string; total: string; date_created: string; billing?: { phone?: string } };
   const all: WooOrderByPhone[] = [];
   for (let page = 1; page <= 10; page++) {
     const params = new URLSearchParams({
       per_page: "100", page: String(page), status: "any",
       after: `${after}T00:00:00`, before: `${before}T00:00:00`,
-      _fields: "id,status,total,date_created,billing",
+      _fields: "id,number,status,total,date_created,billing",
     });
     const rows = await wooFetch<Row[]>(`/orders?${params}`);
     for (const r of rows) {
-      all.push({ id: r.id, status: r.status, total: r.total, date: r.date_created, phone: (r.billing?.phone ?? "").replace(/\D/g, "").slice(-11) });
+      all.push({ id: r.id, number: r.number, status: r.status, total: r.total, date: r.date_created, phone: (r.billing?.phone ?? "").replace(/\D/g, "").slice(-11) });
     }
     if (rows.length < 100) break;
   }
@@ -155,6 +156,7 @@ export function normalizeWooOrder(order: WooOrder): CommerceOrder {
   return {
     id: `#${order.number || order.id}`,
     wooId: order.id,
+    adminUrl: order.admin_url,
     source: meta._threadops_source || "WooCommerce",
     customer:
       `${billing.first_name || shipping.first_name || ""} ${billing.last_name || shipping.last_name || ""}`.trim() ||
@@ -232,7 +234,7 @@ export async function getWooOrdersPage(
   if (status) params.set("status", status);
   if (search) params.set("search", search);
 
-  const response = await fetch(`${getWooBaseURL()}/wp-json/wc/v3/orders?${params}`, {
+  const response = await fetch(`${getWooBaseURL()}/api/dashboard/v1/orders?${params}`, {
     headers: {
       Authorization: `Basic ${auth}`,
       "Content-Type": "application/json",
@@ -323,7 +325,7 @@ export async function getAllWooOrders(query: URLSearchParams): Promise<CommerceO
     const params = new URLSearchParams(query);
     params.set("per_page", "100");
     params.set("page", String(page));
-    const response = await fetch(`${getWooBaseURL()}/wp-json/wc/v3/orders?${params}`, {
+    const response = await fetch(`${getWooBaseURL()}/api/dashboard/v1/orders?${params}`, {
       headers: { Authorization: `Basic ${auth}`, Accept: "application/json" },
       cache: "no-store",
     });
@@ -513,7 +515,17 @@ export async function updateWooOrderPathaoMeta(
     { key: "ptc_booked_by_us",   value: "1" },
   ];
   if (deliveryFee != null) meta.push({ key: "pathao_delivery_fee", value: String(deliveryFee) });
-  await wooPutOrder(wooId, { meta_data: meta }, "updateWooOrderPathaoMeta");
+  // Throws on failure: a parcel the website doesn't know about could be booked a second time from its admin.
+  await wooFetch(`/orders/${wooId}`, { method: "PUT", body: JSON.stringify({ meta_data: meta }) });
+}
+
+/** Reserve an order for booking. Throws if it already has a parcel or the website admin is booking it. */
+export async function claimWooOrderBooking(wooId: number): Promise<void> {
+  await wooFetch(`/orders/${wooId}/booking`, { method: "POST" });
+}
+
+export async function releaseWooOrderBooking(wooId: number): Promise<void> {
+  await wooFetch(`/orders/${wooId}/booking`, { method: "DELETE" });
 }
 
 export async function updateWooOrderPathaoStatus(wooId: number, pathaoStatus: string): Promise<void> {
@@ -567,13 +579,15 @@ export async function getWooOrderLineItems(ids: number[]): Promise<Map<number, W
       include: chunk.join(','),
       per_page: '100',
       status: 'any',
-      _fields: 'id,line_items',
+      _fields: 'id,number,line_items',
     });
-    const rows = await wooFetch<Array<{ id: number; line_items?: Array<{ product_id: number; name: string; quantity: number; total: string }> }>>(`/orders?${params}`);
+    const rows = await wooFetch<Array<{ id: number; number?: string; line_items?: Array<{ product_id: number; name: string; quantity: number; total: string }> }>>(`/orders?${params}`);
     for (const r of rows) {
-      out.set(r.id, (r.line_items || []).map(li => ({
+      const items = (r.line_items || []).map(li => ({
         product_id: li.product_id, name: li.name, quantity: Number(li.quantity) || 0, total: Number(li.total) || 0,
-      })));
+      }));
+      out.set(r.id, items);
+      if (Number(r.number)) out.set(Number(r.number), items);
     }
   }
   return out;
@@ -758,10 +772,13 @@ export async function getWooOrderTotals(ids: number[]): Promise<Map<number, numb
   const unique = [...new Set(ids.filter(n => Number.isInteger(n) && n > 0))];
   for (let i = 0; i < unique.length; i += 100) {
     const chunk = unique.slice(i, i + 100);
-    const rows = await wooFetch<{ id: number; total: string }[]>(
-      `/orders?include=${chunk.join(",")}&per_page=100&status=any&_fields=id,total`,
+    const rows = await wooFetch<{ id: number; number?: string; total: string }[]>(
+      `/orders?include=${chunk.join(",")}&per_page=100&status=any&_fields=id,number,total`,
     );
-    for (const r of rows) totals.set(r.id, Number(r.total) || 0);
+    for (const r of rows) {
+      totals.set(r.id, Number(r.total) || 0);
+      if (Number(r.number)) totals.set(Number(r.number), Number(r.total) || 0);
+    }
   }
   return totals;
 }

@@ -20,7 +20,7 @@ type Draft = {
   fb_name: string | null; chat_link: string | null; status: 'pending' | 'confirming' | 'confirmed' | 'skipped' | 'cancelled' | 'trash';
   name: string | null; phone: string | null; address: string | null; city: string | null; email: string | null;
   items: Line[]; delivery_charge: number; order_type?: 'new' | 'exchange'; custom_total?: number | null; notes: string[]; excerpt: Msg[];
-  duplicate_of: { id: number; status: string; total: string; date: string }[] | null;
+  duplicate_of: { id: number; number?: string; status: string; total: string; date: string }[] | null;
   woo_order_id: number | null; order_number: string | null; stock_deducted: boolean;
   pathao_consignment_id: string | null; pathao_status: string | null; pathao_delivery_fee: number | null; pathao_booked_at: string | null;
   confirmed_by: string | null; confirmed_at: string | null; updated_at: string;
@@ -1191,7 +1191,7 @@ function DraftReviewer({
               <b>Possible duplicate:</b> phone already has website order{draft.duplicate_of.length > 1 ? 's' : ''}{' '}
               {draft.duplicate_of.map((o, i) => (
                 <span key={o.id}>{i ? ', ' : ''}
-                  {wooAdmin ? <a href={`${wooAdmin}/wp-admin/post.php?post=${o.id}&action=edit`} target="_blank" rel="noreferrer" style={{ color: '#8f1f1f', fontWeight: 700 }}>#{o.id}</a> : <b>#{o.id}</b>}
+                  {wooAdmin ? <a href={`${wooAdmin}/admin/orders?search=${o.number ?? o.id}`} target="_blank" rel="noreferrer" style={{ color: '#8f1f1f', fontWeight: 700 }}>#{o.number ?? o.id}</a> : <b>#{o.number ?? o.id}</b>}
                   {' '}({dhakaTime(o.date)}, {o.status}, ৳{o.total})
                 </span>
               ))}.

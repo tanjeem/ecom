@@ -819,7 +819,7 @@ export async function createPathaoOrder(order: CommerceOrder, storeId?: number) 
 
   const body = {
     store_id: storeId ?? Number(process.env.PATHAO_STORE_ID),
-    merchant_order_id: String(order.wooId || order.id),
+    merchant_order_id: String(order.id).replace(/^#/, ""), // the order number
     recipient_name: order.customer,
     recipient_phone: formatBDPhone(order.phone),
     recipient_address: order.address,
@@ -982,7 +982,7 @@ export async function bulkCreatePathaoOrders(orders: CommerceOrder[], storeId?: 
       const zoneId = await resolveZoneForAddress(cityId, order.address);
       return {
         store_id: storeId ?? Number(process.env.PATHAO_STORE_ID),
-        merchant_order_id: String(order.wooId || order.id),
+        merchant_order_id: String(order.id).replace(/^#/, ""), // the order number
         recipient_name: order.customer,
         recipient_phone: formatBDPhone(order.phone),
         recipient_address: order.address,

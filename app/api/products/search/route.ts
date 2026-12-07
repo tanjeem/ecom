@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const params = new URLSearchParams({ search: q, per_page: "10", status: "publish" });
-    const res = await fetch(`${base}/wp-json/wc/v3/products?${params}`, {
+    const res = await fetch(`${base}/api/dashboard/v1/products?${params}`, {
       headers: { Authorization: `Basic ${auth}`, Accept: "application/json" },
       cache: "no-store",
     });

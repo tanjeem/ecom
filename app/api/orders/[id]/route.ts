@@ -52,7 +52,7 @@ export async function PATCH(
       const targetWooStatus = STATUS_TO_WOO[body.status as OrderStatus];
       // Clear legacy _threadops_status override and write the target WooCommerce status
       const metaData = [{ key: "_threadops_status", value: "" }];
-      const res = await fetch(`${getWooBaseURL()}/wp-json/wc/v3/orders/${wooId}`, {
+      const res = await fetch(`${getWooBaseURL()}/api/dashboard/v1/orders/${wooId}`, {
         method: "PUT",
         headers: {
           Authorization: `Basic ${wooAuth()}`,

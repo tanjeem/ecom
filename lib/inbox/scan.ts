@@ -31,7 +31,7 @@ export type DraftRow = {
   custom_total: number | null;
   notes: string[];
   excerpt: OrderCandidate['excerpt'];
-  duplicate_of: { id: number; status: string; total: string; date: string }[] | null;
+  duplicate_of: { id: number; number?: string; status: string; total: string; date: string }[] | null;
   woo_order_id: number | null;
   order_number: string | null;
   stock_deducted: boolean;
@@ -130,7 +130,7 @@ function nearbyOrders(day: string): Promise<WooOrderByPhone[]> {
 /** Insert or refresh the draft for one chat on one day. Edited drafts keep their fields; placed/skipped ones are left alone. */
 async function upsertDraft(c: Conversation, o: OrderCandidate, day: string, row: DraftRow | undefined, nearby: WooOrderByPhone[]): Promise<'added' | 'updated' | 'kept'> {
   const duplicates = o.phone
-    ? nearby.filter((w) => w.phone === o.phone && w.id !== row?.woo_order_id).map(({ id, status, total, date }) => ({ id, status, total, date }))
+    ? nearby.filter((w) => w.phone === o.phone && w.id !== row?.woo_order_id).map(({ id, number, status, total, date }) => ({ id, number, status, total, date }))
     : [];
   const fresh = {
     conversation_id: c.id,

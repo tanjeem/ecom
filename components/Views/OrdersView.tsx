@@ -318,7 +318,7 @@ function OrderDetailPanel({
             </div>
           )}
           <a
-            href={`https://shingaraproduction.com/wp-admin/post.php?post=${order.wooId}&action=edit`}
+            href={order.adminUrl || 'https://shingaraproduction.com/admin/orders'}
             target="_blank"
             rel="noopener noreferrer"
             style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#f3f4f6', color: '#374151', borderRadius: 8, padding: '11px', fontSize: '0.85rem', fontWeight: 600, textDecoration: 'none' }}
