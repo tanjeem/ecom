@@ -53,3 +53,32 @@ test('refuses what it cannot do safely', () => {
   assert.deepEqual(priceProblems(order(), { items: [], delivery: 80, discount: 99999 }), ['The discount is bigger than the order.']);
   assert.deepEqual(priceProblems(order(), { items: [{ id: 1, unitPrice: -5 }], delivery: -1, discount: 0 }), ['Prices must be 0 or more.', 'Delivery charge must be 0 or more.']);
 });
+
+test('change quantity, remove an item, add a product', () => {
+  const c = {
+    items: [{ id: 1, unitPrice: 1610, quantity: 2 }, { id: 2, unitPrice: 805, quantity: 0 }],
+    added: [{ productId: 50, variationId: 51, name: 'Elio Shirt - XL', quantity: 1, unitPrice: 1450 }],
+    delivery: 80, discount: 0,
+  };
+  assert.deepEqual(pricePayload(order(), c), {
+    line_items: [
+      { id: 1, quantity: 2, subtotal: '3220.00', total: '3220.00' },
+      { id: 2, quantity: 0 },
+      { product_id: 50, variation_id: 51, quantity: 1, subtotal: '1450.00', total: '1450.00' },
+    ],
+  });
+  assert.equal(expectedTotal(order(), c), 3220 + 1450 + 80);
+  assert.match(priceNote(order(), c, null), /Hazel \| Denim Jacket - L: qty 1 → 2; removed Noah \| Hoodie - M ×2; added Elio Shirt - XL at ৳1,450; total ৳3,300 → ৳4,750\./);
+});
+
+test('added product without a size has no variation_id', () => {
+  const c = { items: [], added: [{ productId: 50, name: 'Cap', quantity: 3, unitPrice: 300 }], delivery: 80, discount: 0 };
+  assert.deepEqual(pricePayload(order(), c)?.line_items, [{ product_id: 50, quantity: 3, subtotal: '900.00', total: '900.00' }]);
+});
+
+test('refuses an empty order and bad new lines', () => {
+  assert.deepEqual(priceProblems(order(), { items: [{ id: 1, unitPrice: 1, quantity: 0 }, { id: 2, unitPrice: 1, quantity: 0 }], delivery: 80, discount: 0 }), ['An order needs at least one item.']);
+  assert.deepEqual(priceProblems(order(), { items: [{ id: 1, unitPrice: 1, quantity: 1.5 }], delivery: 80, discount: 0 }), ['Quantities must be whole numbers.']);
+  assert.deepEqual(priceProblems(order(), { items: [], added: [{ productId: 0, name: 'x', quantity: 1, unitPrice: 1 }], delivery: 80, discount: 0 }), ['Pick each new product from the search.']);
+  assert.deepEqual(priceProblems(order(), { items: [], added: [{ productId: 5, name: 'x', quantity: 0, unitPrice: 1 }], delivery: 80, discount: 0 }), ['Quantities must be whole numbers.']);
+});

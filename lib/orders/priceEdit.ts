@@ -1,5 +1,5 @@
-// Pure maths for changing an order's prices: what to send WooCommerce, and the
-// total it should come back with. No I/O, so it can be tested.
+// Pure maths for changing an order's items and prices: what to send the website,
+// and the total it should come back with. No I/O, so it can be tested.
 
 export const DISCOUNT_FEE = 'Discount';
 
@@ -8,17 +8,29 @@ export type WooPricingOrder = {
   status: string;
   total: string;
   total_tax: string;
-  line_items: { id: number; name: string; quantity: number; subtotal: string; total: string; image?: { src?: string } | null; meta_data?: { key?: string; display_key?: string; value?: unknown; display_value?: unknown }[] }[];
+  line_items: { id: number; name: string; quantity: number; product_id?: number; variation_id?: number; subtotal: string; total: string; image?: { src?: string } | null; meta_data?: { key?: string; display_key?: string; value?: unknown; display_value?: unknown }[] }[];
   shipping_lines: { id: number; method_title: string; total: string }[];
   fee_lines: { id: number; name: string; total: string }[];
   meta_data: { key: string; value: unknown }[];
 };
 
 export type PriceChange = {
-  /** Price per piece for each line item, by line item id */
-  items: { id: number; unitPrice: number }[];
+  /** Price per piece for each line item, by line item id. quantity 0 removes the item; left out keeps it. */
+  items: { id: number; unitPrice: number; quantity?: number }[];
+  /** Products to add to the order */
+  added?: AddedItem[];
   delivery: number;
   discount: number;
+};
+
+export type AddedItem = {
+  productId: number;
+  /** The size/variant, for products that have them */
+  variationId?: number;
+  /** For the history note; the website names the line itself */
+  name: string;
+  quantity: number;
+  unitPrice: number;
 };
 
 export type PricingView = {
@@ -35,6 +47,17 @@ export type PricingView = {
 
 const money = (n: number) => Math.round(n * 100) / 100;
 const num = (s: string | number | undefined | null) => Number(s) || 0;
+const isQty = (q: number) => Number.isInteger(q) && q >= 0 && q <= 999;
+
+/** Each existing line as it will be after the change. */
+function linesAfter(o: WooPricingOrder, c: PriceChange) {
+  const want = new Map(c.items.map(i => [i.id, i]));
+  return o.line_items.map(li => {
+    const w = want.get(li.id);
+    const wasUnit = li.quantity ? num(li.total) / li.quantity : 0;
+    return { li, quantity: w?.quantity ?? li.quantity, unitPrice: w ? w.unitPrice : wasUnit, wasUnit };
+  });
+}
 
 /** The order's prices as the editor shows them. */
 export function pricingView(o: WooPricingOrder): PricingView {
@@ -74,7 +97,16 @@ export function priceProblems(o: WooPricingOrder, c: PriceChange): string[] {
   for (const it of c.items) {
     if (!ids.has(it.id)) out.push('An item on this order has changed. Reload the order and try again.');
     else if (!Number.isFinite(it.unitPrice) || it.unitPrice < 0) out.push('Prices must be 0 or more.');
+    else if (it.quantity != null && !isQty(it.quantity)) out.push('Quantities must be whole numbers.');
   }
+  for (const a of c.added ?? []) {
+    if (!Number.isInteger(a.productId) || a.productId <= 0) out.push('Pick each new product from the search.');
+    else if (a.variationId != null && (!Number.isInteger(a.variationId) || a.variationId <= 0)) out.push('Pick a size for each new product.');
+    else if (!isQty(a.quantity) || a.quantity < 1) out.push('Quantities must be whole numbers.');
+    else if (!Number.isFinite(a.unitPrice) || a.unitPrice < 0) out.push('Prices must be 0 or more.');
+  }
+  const kept = linesAfter(o, c).filter(l => l.quantity > 0).length + (c.added?.length ?? 0);
+  if (!out.length && kept === 0) out.push('An order needs at least one item.');
   if (!Number.isFinite(c.delivery) || c.delivery < 0) out.push('Delivery charge must be 0 or more.');
   if (!Number.isFinite(c.discount) || c.discount < 0) out.push('Discount must be 0 or more.');
   if (!out.length && expectedTotal(o, c) < 0) out.push('The discount is bigger than the order.');
@@ -84,8 +116,8 @@ export function priceProblems(o: WooPricingOrder, c: PriceChange): string[] {
 /** The total WooCommerce should arrive at after the change. */
 export function expectedTotal(o: WooPricingOrder, c: PriceChange): number {
   const v = pricingView(o);
-  const price = new Map(c.items.map(i => [i.id, i.unitPrice]));
-  const items = o.line_items.reduce((s, li) => s + money((price.get(li.id) ?? (li.quantity ? num(li.total) / li.quantity : 0)) * li.quantity), 0);
+  const items = linesAfter(o, c).reduce((s, l) => s + money(l.unitPrice * l.quantity), 0)
+    + (c.added ?? []).reduce((s, a) => s + money(a.unitPrice * a.quantity), 0);
   return money(items + c.delivery + v.otherFees - c.discount);
 }
 
@@ -94,11 +126,17 @@ export function pricePayload(o: WooPricingOrder, c: PriceChange): Record<string,
   const v = pricingView(o);
   const payload: Record<string, unknown> = {};
 
-  const lineItems = c.items.flatMap(it => {
-    const li = o.line_items.find(x => x.id === it.id)!;
-    const line = money(it.unitPrice * li.quantity);
-    return line === num(li.total) && line === num(li.subtotal) ? [] : [{ id: li.id, subtotal: line.toFixed(2), total: line.toFixed(2) }];
+  const lineItems: Record<string, unknown>[] = linesAfter(o, c).flatMap(({ li, quantity, unitPrice }): Record<string, unknown>[] => {
+    // quantity 0 is how the website removes a line
+    if (quantity === 0) return [{ id: li.id, quantity: 0 }];
+    const line = money(unitPrice * quantity);
+    if (quantity === li.quantity && line === num(li.total) && line === num(li.subtotal)) return [];
+    return [{ id: li.id, ...(quantity !== li.quantity ? { quantity } : {}), subtotal: line.toFixed(2), total: line.toFixed(2) }];
   });
+  for (const a of c.added ?? []) {
+    const line = money(a.unitPrice * a.quantity).toFixed(2);
+    lineItems.push({ product_id: a.productId, ...(a.variationId ? { variation_id: a.variationId } : {}), quantity: a.quantity, subtotal: line, total: line });
+  }
   if (lineItems.length) payload.line_items = lineItems;
 
   if (money(c.delivery) !== money(v.delivery)) {
@@ -130,12 +168,16 @@ const tk = (n: number) => `৳${n.toLocaleString('en-IN', { maximumFractionDigit
 export function priceNote(o: WooPricingOrder, c: PriceChange, user: string | null): string {
   const v = pricingView(o);
   const parts: string[] = [];
-  for (const it of c.items) {
-    const was = v.items.find(x => x.id === it.id)!;
-    if (money(was.unitPrice) !== money(it.unitPrice)) parts.push(`${was.name}: ${tk(was.unitPrice)} → ${tk(it.unitPrice)}${was.quantity > 1 ? ' each' : ''}`);
+  for (const { li, quantity, unitPrice, wasUnit } of linesAfter(o, c)) {
+    if (quantity === 0) { parts.push(`removed ${li.name}${li.quantity > 1 ? ` ×${li.quantity}` : ''}`); continue; }
+    const bits: string[] = [];
+    if (quantity !== li.quantity) bits.push(`qty ${li.quantity} → ${quantity}`);
+    if (money(wasUnit) !== money(unitPrice)) bits.push(`${tk(money(wasUnit))} → ${tk(unitPrice)}${quantity > 1 ? ' each' : ''}`);
+    if (bits.length) parts.push(`${li.name}: ${bits.join(', ')}`);
   }
+  for (const a of c.added ?? []) parts.push(`added ${a.name}${a.quantity > 1 ? ` ×${a.quantity}` : ''} at ${tk(a.unitPrice)}${a.quantity > 1 ? ' each' : ''}`);
   if (money(c.delivery) !== money(v.delivery)) parts.push(`delivery ${tk(v.delivery)} → ${tk(c.delivery)}`);
   if (money(c.discount) !== money(v.discount)) parts.push(`discount ${tk(v.discount)} → ${tk(c.discount)}`);
   parts.push(`total ${tk(v.total)} → ${tk(expectedTotal(o, c))}`);
-  return `Price changed in the ThreadOps app${user ? ` by ${user}` : ''}: ${parts.join('; ')}.`;
+  return `Order changed in the ThreadOps app${user ? ` by ${user}` : ''}: ${parts.join('; ')}.`;
 }

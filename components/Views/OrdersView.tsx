@@ -192,7 +192,7 @@ function OrderDetailPanel({
               <button type="button" onClick={() => onEditPrice(order)}
                 style={{ gridColumn: 3, gridRow: 1, display: 'inline-flex', alignItems: 'center', gap: 5, background: '#fff', color: '#111827', border: '1px solid #d1d5db',
                   borderRadius: 6, padding: '6px 10px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}>
-                <Pencil size={12} /> Edit price
+                <Pencil size={12} /> Edit order
               </button>
             )}
           </div>
@@ -452,7 +452,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
   const searchRef = useRef(searchQuery.trim());
   const filterRef = useRef<FilterType>('all');
 
-  const fetchOrders = useCallback(async (p = page) => {
+  const fetchOrders = useCallback(async (p = page): Promise<CommerceOrder[] | null> => {
+    let fresh: CommerceOrder[] | null = null;
     setIsSyncing(true);
     try {
       const params = new URLSearchParams({ page: String(p), perPage: String(PER_PAGE) });
@@ -462,6 +463,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
       const data = await res.json() as { orders?: CommerceOrder[]; total?: number; page?: number; totalPages?: number; counts?: StatusCounts | null };
       if (!res.ok) throw new Error('WooCommerce did not respond — try Sync again.');
       setOrders(data.orders ?? []);
+      fresh = data.orders ?? [];
       setTotal(data.total ?? 0);
       setTotalPages(data.totalPages ?? 1);
       if (data.counts) setCounts(data.counts);
@@ -473,6 +475,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
       setIsSyncing(false);
       setIsLoading(false);
     }
+    return fresh;
   }, [page]);
 
   useEffect(() => { fetchOrders(1); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -994,7 +997,9 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
             setDetailOrder((cur) => cur && cur.id === priceOrder.id ? { ...cur, total, payable: total } : cur);
             setBookingState('done');
             setBookingMsg(msg);
-            await fetchOrders(page);
+            // Show the new item list in the open order
+            const fresh = (await fetchOrders(page))?.find(o => o.id === priceOrder.id);
+            if (fresh) setDetailOrder((cur) => cur && cur.id === fresh.id ? fresh : cur);
           }}
         />
       )}

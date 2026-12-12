@@ -15,7 +15,7 @@ export interface InboxOrderData {
   deliveryCharge?: number;
 }
 
-interface ProductSuggestion {
+export interface ProductSuggestion {
   id: number;
   name: string;
   price: number;
@@ -23,7 +23,7 @@ interface ProductSuggestion {
   hasVariations: boolean;
 }
 
-interface VariationOption {
+export interface VariationOption {
   id: number;
   label: string;
   price: number;
@@ -205,7 +205,7 @@ export function splitBlocks(text: string): string[] {
 
 // ── Product search autocomplete ───────────────────────────────────────────────
 
-function ProductSearch({
+export function ProductSearch({
   value, onChange, onSelect, placeholder,
 }: {
   readonly value: string;
@@ -278,7 +278,7 @@ function ProductSearch({
 
 // ── Variation picker ──────────────────────────────────────────────────────────
 
-function VariationPicker({
+export function VariationPicker({
   productId, selected, onSelect,
 }: {
   readonly productId: number;

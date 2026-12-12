@@ -1,20 +1,47 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { X, Save, AlertTriangle, ExternalLink } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Save, AlertTriangle, ExternalLink, Plus, Minus, Trash2, Undo2 } from 'lucide-react';
 import { Spinner } from '@/components/Finance/ui';
+import { ProductSearch, VariationPicker } from '@/components/Orders/InboxOrderForm';
 import type { PricingView } from '@/lib/orders/priceEdit';
 
 type Pathao = { consignment: string; status: string; amount: number | null } | null;
 type Loaded = PricingView & { status: string; pathao: Pathao };
 
+const ROW_COLS = '40px minmax(0, 1fr) 96px 92px 28px';
+const stepBtn = (off: boolean): React.CSSProperties => ({
+  border: 'none', background: 'none', padding: '0 7px', height: 32, display: 'flex', alignItems: 'center',
+  color: off ? '#d1d5db' : '#374151', cursor: off ? 'default' : 'pointer', flexShrink: 0,
+});
 const tk = (n: number) => `৳${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const clean = (v: string) => v.replace(/[^\d.]/g, '');
 const n = (v: string) => Number(v) || 0;
 
+/** One item line in the editor: an item already on the order (has `id`) or one being added. */
+type Row = {
+  key: string;
+  id?: number;
+  name: string;
+  size: string | null;
+  image: string | null;
+  wasQty?: number;
+  wasPrice?: number;
+  qty: number;
+  price: string;
+  removed: boolean;
+  productId?: number;
+  hasVariations?: boolean;
+  variationId?: number;
+  variantLabel?: string;
+};
+
+const isNew = (r: Row) => r.id == null;
+
 /**
- * Change what a WooCommerce order costs: each item's price, the delivery charge
- * and a discount. The total follows; typing a total sets the discount.
+ * Change a website order: add, remove and change items (quantity and price per
+ * piece), the delivery charge and a discount. The total follows; typing a total
+ * sets the discount.
  */
 export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
   readonly orderId: string;
@@ -24,7 +51,8 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
 }) {
   const [data, setData] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [prices, setPrices] = useState<Record<number, string>>({});
+  const [rows, setRows] = useState<Row[]>([]);
+  const newKey = useRef(0);
   const [delivery, setDelivery] = useState('');
   const [discount, setDiscount] = useState('');
   const [totalText, setTotalText] = useState<string | null>(null);
@@ -38,7 +66,10 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
       .then(j => {
         if (!live) return;
         setData(j);
-        setPrices(Object.fromEntries(j.items.map(i => [i.id, String(i.unitPrice)])));
+        setRows(j.items.map(i => ({
+          key: `item-${i.id}`, id: i.id, name: i.name, size: i.size, image: i.image,
+          wasQty: i.quantity, wasPrice: i.unitPrice, qty: i.quantity, price: String(i.unitPrice), removed: false,
+        })));
         setDelivery(String(j.delivery));
         setDiscount(j.discount ? String(j.discount) : '');
       })
@@ -52,7 +83,16 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
     return () => document.removeEventListener('keydown', esc);
   }, [busy, onClose]);
 
-  const itemsSum = data ? data.items.reduce((s, i) => s + n(prices[i.id]) * i.quantity, 0) : 0;
+  const setRow = (key: string, patch: Partial<Row>) => { setRows(rs => rs.map(r => r.key === key ? { ...r, ...patch } : r)); setTotalText(null); };
+  const dropRow = (r: Row) => {
+    if (isNew(r)) setRows(rs => rs.filter(x => x.key !== r.key));
+    else setRow(r.key, { removed: !r.removed });
+    setTotalText(null);
+  };
+  const addRow = () => setRows(rs => [...rs, { key: `new-${++newKey.current}`, name: '', size: null, image: null, qty: 1, price: '', removed: false }]);
+
+  const kept = rows.filter(r => !r.removed);
+  const itemsSum = kept.reduce((s, r) => s + n(r.price) * r.qty, 0);
   const before = itemsSum + n(delivery) + (data?.otherFees || 0);
   const total = Math.round((before - n(discount)) * 100) / 100;
 
@@ -64,11 +104,17 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
   };
   const totalTooHigh = totalText != null && clean(totalText) !== '' && n(clean(totalText)) > before;
 
+  const rowChanged = (r: Row) => isNew(r) || r.removed || r.qty !== r.wasQty || n(r.price) !== r.wasPrice;
   const changed = !!data && (
-    data.items.some(i => n(prices[i.id]) !== i.unitPrice) || n(delivery) !== data.delivery || n(discount) !== data.discount
+    rows.some(rowChanged) || n(delivery) !== data.delivery || n(discount) !== data.discount
   );
+  const unpicked = kept.find(r => isNew(r) && !r.productId);
+  const noSize = kept.find(r => isNew(r) && r.hasVariations && !r.variationId);
   const problem = !data ? null
-    : data.items.some(i => prices[i.id] === '') ? 'Every item needs a price.'
+    : kept.length === 0 ? 'An order needs at least one item.'
+    : unpicked ? (unpicked.name ? `Pick “${unpicked.name}” from the search list.` : 'Search for the new product, or remove the empty line.')
+    : noSize ? `Pick a size for ${noSize.name}.`
+    : kept.some(r => r.price === '') ? 'Every item needs a price.'
     : delivery === '' ? 'Delivery charge is empty (use 0 for free delivery).'
     : totalTooHigh ? `That's more than items + delivery (${tk(before)}). Raise an item's price instead.`
     : total < 0 ? 'The discount is bigger than the order.'
@@ -84,7 +130,11 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
       const res = await fetch(`/api/orders/${wooId}/price`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: data.items.map(i => ({ id: i.id, unitPrice: n(prices[i.id]) })),
+          items: rows.filter(r => !isNew(r)).map(r => ({ id: r.id, unitPrice: n(r.price), quantity: r.removed ? 0 : r.qty })),
+          added: kept.filter(isNew).map(r => ({
+            productId: r.productId, variationId: r.variationId, quantity: r.qty, unitPrice: n(r.price),
+            name: r.variantLabel ? `${r.name} (${r.variantLabel})` : r.name,
+          })),
           delivery: n(delivery), discount: n(discount), totalWas: data.total,
         }),
       });
@@ -94,7 +144,10 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
       const pathaoNote = p?.amount != null && Math.abs(p.amount - j.total) > 0.01
         ? ` Pathao is still set to collect ${tk(p.amount)} for parcel ${p.consignment}; change it in the Pathao merchant panel.`
         : '';
-      onSaved(`${orderId}: total changed from ${tk(j.totalWas)} to ${tk(j.total)}.${pathaoNote}`, j.total);
+      const what = j.unchanged ? `${orderId}: nothing to change.`
+        : j.total === j.totalWas ? `${orderId} updated; total still ${tk(j.total)}.`
+        : `${orderId} updated; total changed from ${tk(j.totalWas)} to ${tk(j.total)}.`;
+      onSaved(`${what}${pathaoNote}`, j.total);
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : 'Save failed');
       setBusy(false);
@@ -108,14 +161,14 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
   });
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Edit price of ${orderId}`}
+    <div role="dialog" aria-modal="true" aria-label={`Edit order ${orderId}`}
       onMouseDown={e => { if (e.target === e.currentTarget && !busy) onClose(); }}
       style={{ position: 'fixed', inset: 0, zIndex: 120, background: 'rgba(15,23,42,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
-      <div style={{ width: 'min(520px, 100%)', maxHeight: '100%', background: '#fff', borderRadius: 12, display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(15,23,42,0.25)' }}>
+      <div style={{ width: 'min(640px, 100%)', maxHeight: '100%', background: '#fff', borderRadius: 12, display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(15,23,42,0.25)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid #f0f2f5' }}>
           <div>
-            <div style={{ fontSize: '0.98rem', fontWeight: 800, color: '#111827' }}>Edit price · {orderId}</div>
-            <div style={{ fontSize: '0.74rem', color: '#6b7280', marginTop: 2 }}>Changes the order in WooCommerce. Stock isn’t touched and the customer isn’t emailed.</div>
+            <div style={{ fontSize: '0.98rem', fontWeight: 800, color: '#111827' }}>Edit order · {orderId}</div>
+            <div style={{ fontSize: '0.74rem', color: '#6b7280', marginTop: 2 }}>Add, remove or change items and prices on the website. The customer isn’t emailed.</div>
           </div>
           <button type="button" onClick={onClose} disabled={busy} aria-label="Close" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af', padding: 4 }}><X size={18} /></button>
         </div>
@@ -125,30 +178,69 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
           : !data ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: '#64748b', fontSize: '0.85rem' }}><Spinner size={14} /> Loading the order…</div>
           : data.blocked ? <div style={{ color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '10px 12px', fontSize: '0.84rem' }}>{data.blocked}</div>
           : <>
-            <div style={{ ...label, marginBottom: 6 }}>Items · price per piece</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
-              {data.items.map(i => {
-                const v = prices[i.id] ?? '';
+            <div style={{ display: 'grid', gridTemplateColumns: ROW_COLS, gap: 10, marginBottom: 6 }}>
+              <div style={{ ...label, gridColumn: '1 / 3' }}>Items</div>
+              <div style={label}>Qty</div>
+              <div style={label}>Price each</div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 10 }}>
+              {rows.map(r => {
+                const fresh = isNew(r);
+                const rowLabel = r.name || 'new product';
                 return (
-                  <div key={i.id} style={{ display: 'grid', gridTemplateColumns: '40px 1fr 110px', gap: 10, alignItems: 'center' }}>
-                    {i.image
+                  <div key={r.key} style={{ display: 'grid', gridTemplateColumns: ROW_COLS, gap: 10, alignItems: fresh ? 'start' : 'center', opacity: r.removed ? 0.55 : 1 }}>
+                    {r.image
                       // eslint-disable-next-line @next/next/no-img-element
-                      ? <img src={i.image} alt="" style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6 }} />
-                      : <div style={{ width: 40, height: 40, borderRadius: 6, background: '#eef1f5' }} />}
+                      ? <img src={r.image} alt="" style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6 }} />
+                      : <div style={{ width: 40, height: 40, borderRadius: 6, background: fresh ? '#ecfdf5' : '#eef1f5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{fresh && <Plus size={16} />}</div>}
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.name}</div>
-                      <div style={{ fontSize: '0.72rem', color: '#6b7280', marginTop: 2 }}>
-                        Qty {i.quantity}{i.quantity > 1 ? ` · line ${tk(n(v) * i.quantity)}` : ''}
-                        {n(v) !== i.unitPrice && <> · was {tk(i.unitPrice)}</>}
-                      </div>
+                      {fresh ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <ProductSearch value={r.name}
+                            onChange={v => setRow(r.key, { name: v, productId: undefined, hasVariations: undefined, variationId: undefined, variantLabel: undefined })}
+                            onSelect={p => setRow(r.key, { name: p.name, productId: p.id, hasVariations: p.hasVariations, variationId: undefined, variantLabel: undefined, price: String(p.price) })}
+                            placeholder="Search products…" />
+                          {r.productId && r.hasVariations && (
+                            <VariationPicker productId={r.productId} selected={r.variationId}
+                              onSelect={v => setRow(r.key, { variationId: v.id, variantLabel: v.label, price: String(v.price) })} />
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: r.removed ? 'line-through' : 'none' }}>{r.name}</div>
+                          <div style={{ fontSize: '0.72rem', color: r.removed ? '#b91c1c' : '#6b7280', marginTop: 2 }}>
+                            {r.removed ? 'Will be removed' : <>
+                              {r.qty > 1 ? `Line ${tk(n(r.price) * r.qty)}` : `Line ${tk(n(r.price))}`}
+                              {r.qty !== r.wasQty && <> · was qty {r.wasQty}</>}
+                              {n(r.price) !== r.wasPrice && <> · was {tk(r.wasPrice!)}</>}
+                            </>}
+                          </div>
+                        </>
+                      )}
                     </div>
-                    <input value={v} inputMode="decimal" aria-label={`${i.name} price per piece`}
-                      onChange={e => { setPrices(p => ({ ...p, [i.id]: clean(e.target.value) })); setTotalText(null); }}
-                      style={input(n(v) !== i.unitPrice, v === '')} />
+                    <div style={{ display: 'flex', alignItems: 'center', border: `1px solid ${!fresh && !r.removed && r.qty !== r.wasQty ? '#f59e0b' : '#d1d5db'}`, borderRadius: 7, overflow: 'hidden', background: '#fff' }}>
+                      <button type="button" aria-label={`One less ${rowLabel}`} disabled={r.removed || r.qty <= 1} onClick={() => setRow(r.key, { qty: r.qty - 1 })} style={stepBtn(r.removed || r.qty <= 1)}><Minus size={12} /></button>
+                      <input value={r.qty} inputMode="numeric" disabled={r.removed} aria-label={`${rowLabel} quantity`}
+                        onChange={e => { const q = Math.min(999, Math.max(1, parseInt(e.target.value.replace(/\D/g, ''), 10) || 1)); setRow(r.key, { qty: q }); }}
+                        style={{ width: '100%', minWidth: 0, border: 'none', textAlign: 'center', fontSize: '0.86rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums', padding: '7px 0', fontFamily: 'inherit', background: 'transparent' }} />
+                      <button type="button" aria-label={`One more ${rowLabel}`} disabled={r.removed || r.qty >= 999} onClick={() => setRow(r.key, { qty: r.qty + 1 })} style={stepBtn(r.removed)}><Plus size={12} /></button>
+                    </div>
+                    <input value={r.price} inputMode="decimal" disabled={r.removed} aria-label={`${rowLabel} price per piece`} placeholder="0"
+                      onChange={e => setRow(r.key, { price: clean(e.target.value) })}
+                      style={input(!fresh && !r.removed && n(r.price) !== r.wasPrice, !r.removed && r.price === '')} />
+                    <button type="button" onClick={() => dropRow(r)}
+                      aria-label={r.removed ? `Keep ${rowLabel}` : `Remove ${rowLabel}`} title={r.removed ? 'Keep this item' : 'Remove this item'}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: r.removed ? '#2563eb' : '#9ca3af', padding: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', height: 34 }}>
+                      {r.removed ? <Undo2 size={15} /> : <Trash2 size={15} />}
+                    </button>
                   </div>
                 );
               })}
             </div>
+            <button type="button" onClick={addRow}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#fff', color: '#059669', border: '1px dashed #6ee7b7', borderRadius: 7, padding: '6px 12px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', marginBottom: 16 }}>
+              <Plus size={13} /> Add product
+            </button>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
               <label>
@@ -184,14 +276,14 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
                 <div>
                   {pathaoOpen
                     ? <>Already booked with Pathao to collect <b>{tk(data.pathao.amount!)}</b> ({data.pathao.status || 'booked'}). Saving here doesn’t change what the rider collects. Change that in the Pathao merchant panel too.</>
-                    : <>Parcel {data.pathao.consignment} is {data.pathao.status || 'booked'} with Pathao. This changes the WooCommerce record only.</>}
+                    : <>Parcel {data.pathao.consignment} is {data.pathao.status || 'booked'} with Pathao. This changes the website record only.</>}
                   {' '}<a href={`https://merchant.pathao.com/courier/orders/${encodeURIComponent(data.pathao.consignment)}`} target="_blank" rel="noopener noreferrer"
                     style={{ color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}>Open in Pathao <ExternalLink size={11} /></a>
                 </div>
               </div>
             )}
             {['completed', 'cancelled', 'refunded'].includes(data.status) && (
-              <div style={{ marginTop: 10, fontSize: '0.76rem', color: '#6b7280' }}>This order is {data.status}. The new total will show in WooCommerce reports for the order’s month.</div>
+              <div style={{ marginTop: 10, fontSize: '0.76rem', color: '#6b7280' }}>This order is {data.status}. The new total will show in the website’s reports for the order’s month.</div>
             )}
           </>}
         </div>
@@ -205,7 +297,7 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
           <button type="button" onClick={save} disabled={busy || !changed || !!problem || !data || !!data.blocked}
             style={{ border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: '0.82rem', fontWeight: 700, fontFamily: 'inherit', display: 'inline-flex', gap: 6, alignItems: 'center',
               background: changed && !problem ? '#111827' : '#f1f5f9', color: changed && !problem ? '#fff' : '#94a3b8', cursor: changed && !problem && !busy ? 'pointer' : 'default' }}>
-            {busy ? <Spinner size={13} /> : <Save size={13} />} Save price
+            {busy ? <Spinner size={13} /> : <Save size={13} />} Save changes
           </button>
         </div>
       </div>

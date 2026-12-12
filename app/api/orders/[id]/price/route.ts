@@ -33,7 +33,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /**
- * Change item prices, delivery charge and discount. Refuses if the order's total
+ * Change items (price, quantity, remove, add), delivery charge and discount. Refuses if the order's total
  * changed since the editor opened (`totalWas`), and checks WooCommerce arrives at
  * the expected total. Leaves a private note with what changed and who changed it.
  */
@@ -43,7 +43,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   let body: PriceChange & { totalWas?: number };
   try { body = await req.json(); } catch { return NextResponse.json({ error: 'Invalid request body' }, { status: 400 }); }
   const change: PriceChange = {
-    items: Array.isArray(body.items) ? body.items.map(i => ({ id: Number(i.id), unitPrice: Number(i.unitPrice) })) : [],
+    items: Array.isArray(body.items)
+      ? body.items.map(i => ({ id: Number(i.id), unitPrice: Number(i.unitPrice), ...(i.quantity != null ? { quantity: Number(i.quantity) } : {}) }))
+      : [],
+    added: Array.isArray(body.added)
+      ? body.added.map(a => ({
+          productId: Number(a.productId),
+          ...(a.variationId != null ? { variationId: Number(a.variationId) } : {}),
+          name: String(a.name ?? '').slice(0, 200),
+          quantity: Number(a.quantity),
+          unitPrice: Number(a.unitPrice),
+        }))
+      : [],
     delivery: Number(body.delivery),
     discount: Number(body.discount ?? 0),
   };
@@ -73,6 +84,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     return NextResponse.json({ total: got, totalWas: view.total, noted, pathao: await pathaoInfo(saved) });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : 'Could not change the price' }, { status: 502 });
+    return NextResponse.json({ error: e instanceof Error ? e.message : 'Could not change the order' }, { status: 502 });
   }
 }
