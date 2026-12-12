@@ -1,21 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
+import { websiteUrl, websiteBasicAuth } from "@/lib/integrations/env";
 import type { OrderStatus } from "@/lib/types/commerce";
 import { dashboardCache } from "@/lib/cache";
-import { STATUS_TO_WOO, isOrderStatus } from "@/lib/orderStatus";
+import { STATUS_TO_WEBSITE, isOrderStatus } from "@/lib/orderStatus";
 import {
-  clearWooOrderPathaoMeta,
-  trashWooOrder,
-  updateWooOrderPathaoStatus,
-} from "@/lib/integrations/woocommerce";
+  clearWebsiteOrderPathaoMeta,
+  trashWebsiteOrder,
+  updateWebsiteOrderPathaoStatus,
+} from "@/lib/integrations/website";
 
-function getWooBaseURL() {
-  return (process.env.WOOCOMMERCE_URL || "").replace(/\/$/, "");
+function getWebsiteBaseURL() {
+  return websiteUrl();
 }
 
-function wooAuth() {
-  return Buffer.from(
-    `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`,
-  ).toString("base64");
+function websiteAuth() {
+  return websiteBasicAuth();
 }
 
 export async function PATCH(
@@ -23,8 +22,8 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const wooId = id.replace(/^#/, ""); // strip leading # if present
-  const numericWooId = Number(wooId);
+  const websiteId = id.replace(/^#/, ""); // strip leading # if present
+  const numericWebsiteId = Number(websiteId);
 
   let body: { status?: OrderStatus; pathaoStatus?: string; clearPathao?: boolean };
   try {
@@ -46,42 +45,42 @@ export async function PATCH(
   }
 
   try {
-    let wooStatus: string | undefined;
+    let websiteStatus: string | undefined;
 
     if (wantsStatus) {
-      const targetWooStatus = STATUS_TO_WOO[body.status as OrderStatus];
-      // Clear legacy _threadops_status override and write the target WooCommerce status
+      const targetWebsiteStatus = STATUS_TO_WEBSITE[body.status as OrderStatus];
+      // Clear legacy _threadops_status override and write the target website status
       const metaData = [{ key: "_threadops_status", value: "" }];
-      const res = await fetch(`${getWooBaseURL()}/api/dashboard/v1/orders/${wooId}`, {
+      const res = await fetch(`${getWebsiteBaseURL()}/api/dashboard/v1/orders/${websiteId}`, {
         method: "PUT",
         headers: {
-          Authorization: `Basic ${wooAuth()}`,
+          Authorization: `Basic ${websiteAuth()}`,
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-        body: JSON.stringify({ status: targetWooStatus, meta_data: metaData }),
+        body: JSON.stringify({ status: targetWebsiteStatus, meta_data: metaData }),
         cache: "no-store",
       });
       const data = (await res.json()) as { id?: number; status?: string; message?: string };
       if (!res.ok) {
         return NextResponse.json(
-          { error: data.message || `WooCommerce error ${res.status}` },
+          { error: data.message || `Website error ${res.status}` },
           { status: res.status },
         );
       }
-      wooStatus = data.status;
+      websiteStatus = data.status;
     }
 
-    if (wantsClear && Number.isInteger(numericWooId) && numericWooId > 0) {
-      await clearWooOrderPathaoMeta(numericWooId);
-    } else if (wantsPathao && Number.isInteger(numericWooId) && numericWooId > 0) {
-      await updateWooOrderPathaoStatus(numericWooId, body.pathaoStatus!.trim());
+    if (wantsClear && Number.isInteger(numericWebsiteId) && numericWebsiteId > 0) {
+      await clearWebsiteOrderPathaoMeta(numericWebsiteId);
+    } else if (wantsPathao && Number.isInteger(numericWebsiteId) && numericWebsiteId > 0) {
+      await updateWebsiteOrderPathaoStatus(numericWebsiteId, body.pathaoStatus!.trim());
     }
 
     dashboardCache.clear();
     return NextResponse.json({
-      id: wooId,
-      ...(wantsStatus ? { status: body.status, wooStatus } : {}),
+      id: websiteId,
+      ...(wantsStatus ? { status: body.status, websiteStatus } : {}),
       ...(wantsClear ? { pathaoStatus: "Not Booked", pathaoConsignment: "" } : {}),
       ...(!wantsClear && wantsPathao ? { pathaoStatus: body.pathaoStatus!.trim() } : {}),
     });
@@ -98,14 +97,14 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const wooId = Number(id.replace(/^#/, ""));
-  if (!Number.isInteger(wooId) || wooId <= 0) {
+  const websiteId = Number(id.replace(/^#/, ""));
+  if (!Number.isInteger(websiteId) || websiteId <= 0) {
     return NextResponse.json({ error: "Invalid order ID" }, { status: 400 });
   }
   try {
-    await trashWooOrder(wooId);
+    await trashWebsiteOrder(websiteId);
     dashboardCache.clear();
-    return NextResponse.json({ id: String(wooId), trashed: true });
+    return NextResponse.json({ id: String(websiteId), trashed: true });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Failed to move order to Trash" },

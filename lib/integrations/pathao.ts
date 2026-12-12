@@ -1,6 +1,6 @@
 import type { CommerceOrder } from "@/lib/types/commerce";
 import { hasEnv, requiredPathaoEnv } from "./env";
-import { getWooOrdersInRange } from "./woocommerce";
+import { getWebsiteOrdersInRange } from "./website";
 import { codAmount } from "../orders/codAmount";
 import fs from 'fs';
 import path from 'path';
@@ -267,20 +267,20 @@ function liveCoverageStart(live: PathaoPortalOrder[]): string | null {
   return start;
 }
 
-const WOO_DELIVERED_TRACKING = new Set(['Delivered', 'Partial Delivery']);
-const WOO_RETURN_TRACKING = new Set(['Return', 'Paid Return', 'Returned To Merchant', 'Returned to Merchant', 'Return In Transit']);
+const WEBSITE_DELIVERED_TRACKING = new Set(['Delivered', 'Partial Delivery']);
+const WEBSITE_RETURN_TRACKING = new Set(['Return', 'Paid Return', 'Returned To Merchant', 'Returned to Merchant', 'Return In Transit']);
 
 /**
- * Rebuild orders for a window Pathao no longer has, from WooCommerce plus the
+ * Rebuild orders for a window Pathao no longer has, from the website plus the
  * Pathao status our webhook wrote back onto each order. Orders that were
  * shipped but never got a final tracking status are counted as delivered and
  * marked `order_type: 'Estimated'`.
  */
-async function reconstructFromWoo(from: string, toExclusive: string, known: Set<string>): Promise<PathaoPortalOrder[]> {
-  const wooOrders = await getWooOrdersInRange(from, toExclusive);
+async function reconstructFromWebsite(from: string, toExclusive: string, known: Set<string>): Promise<PathaoPortalOrder[]> {
+  const websiteOrders = await getWebsiteOrdersInRange(from, toExclusive);
   const result: PathaoPortalOrder[] = [];
 
-  for (const o of wooOrders) {
+  for (const o of websiteOrders) {
     const meta = Object.fromEntries((o.meta_data ?? []).map(m => [m.key, String(m.value ?? '')]));
     const consignmentId = meta.ptc_consignment_id || meta.pathao_consignment_id || '';
     if ((consignmentId && known.has(consignmentId)) || known.has(String(o.id))) continue;
@@ -288,7 +288,7 @@ async function reconstructFromWoo(from: string, toExclusive: string, known: Set<
     const tracking = meta.ptc_status || meta.pathao_status || '';
     let status: string;
     let orderType = 'Delivery';
-    if (WOO_DELIVERED_TRACKING.has(tracking) || WOO_RETURN_TRACKING.has(tracking)) {
+    if (WEBSITE_DELIVERED_TRACKING.has(tracking) || WEBSITE_RETURN_TRACKING.has(tracking)) {
       status = tracking;
     } else if (o.status === 'completed') {
       status = 'Delivered';
@@ -300,7 +300,7 @@ async function reconstructFromWoo(from: string, toExclusive: string, known: Set<
     }
 
     result.push({
-      order_consignment_id: consignmentId || `woo-${o.id}`,
+      order_consignment_id: consignmentId || `website-${o.id}`,
       order_created_at: (o.date_created ?? '').replace('T', ' '),
       order_description: '',
       merchant_order_id: String(o.id),
@@ -469,7 +469,7 @@ async function loadPortalOrders(fromDate?: string, toDate?: string): Promise<Pat
   }
 
   // Fill the hole between the archive and what Pathao still serves live:
-  // paid invoices first (actual collected cash), then WooCommerce for any
+  // paid invoices first (actual collected cash), then website for any
   // stretch after the last synced invoice.
   const coverage = liveOrders.length > 0 ? liveCoverageStart(liveOrders) : queryEnd;
   if (isDefaultQuery && coverage && coverage > liveFrom) {
@@ -484,14 +484,14 @@ async function loadPortalOrders(fromDate?: string, toDate?: string): Promise<Pat
       if (!combinedMap.has(o.order_consignment_id)) combinedMap.set(o.order_consignment_id, o);
     }
 
-    const wooFrom = invoicesUntil ? addDays(invoicesUntil, 1) : liveFrom;
-    if (wooFrom < coverage) {
-      const key = `${wooFrom}_${coverage}`;
+    const websiteFrom = invoicesUntil ? addDays(invoicesUntil, 1) : liveFrom;
+    if (websiteFrom < coverage) {
+      const key = `${websiteFrom}_${coverage}`;
       if (!_gapCache || _gapCache.key !== key || Date.now() > _gapCache.expiry) {
         try {
-          _gapCache = { key, orders: await reconstructFromWoo(wooFrom, coverage, known), expiry: Date.now() + GAP_CACHE_TTL };
+          _gapCache = { key, orders: await reconstructFromWebsite(websiteFrom, coverage, known), expiry: Date.now() + GAP_CACHE_TTL };
         } catch (err) {
-          console.error('[Pathao] Failed to reconstruct gap orders from WooCommerce:', err);
+          console.error('[Pathao] Failed to reconstruct gap orders from the website:', err);
         }
       }
       for (const o of _gapCache?.orders ?? []) {
@@ -797,7 +797,7 @@ async function resolveZoneForAddress(cityId: number, address: string): Promise<n
 
 /**
  * Normalize a Bangladesh phone number to local 01XXXXXXXXX format (11 digits).
- * WooCommerce often stores the number with +880 country code prefix.
+ * The website often stores the number with +880 country code prefix.
  */
 function formatBDPhone(raw: string): string {
   const digits = raw.replace(/\D/g, '');

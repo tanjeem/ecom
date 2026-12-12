@@ -1,4 +1,4 @@
-// Brings WooCommerce orders up to date with Pathao: writes the consignment id
+// Brings website orders up to date with Pathao: writes the consignment id
 // and the parcel's current status onto each order, and moves the order's
 // status forward (processing/packed → dispatched → completed or cancelled).
 //
@@ -17,8 +17,8 @@
 
 import { dashboardCache } from '@/lib/cache';
 import { getPathaoPortalOrders, type PathaoPortalOrder } from '@/lib/integrations/pathao';
-import { batchUpdateWooOrders, getWooOrdersForSync, type WooSyncOrder as WooOrder } from '@/lib/integrations/woocommerce';
-import { canMoveTo, pathaoLabel, pathaoStage, wooStatusForStage } from './pathaoStatus';
+import { batchUpdateWebsiteOrders, getWebsiteOrdersForSync, type WebsiteSyncOrder as WebsiteOrder } from '@/lib/integrations/website';
+import { canMoveTo, pathaoLabel, pathaoStage, websiteStatusForStage } from './pathaoStatus';
 import { rememberParcelAmounts } from './parcelAmounts';
 import { isCodOf } from './codAmount';
 
@@ -58,7 +58,7 @@ export type SyncReport = {
 export async function syncOrdersWithPathao({ dryRun = false, history = false } = {}): Promise<SyncReport> {
   const since = history ? undefined : new Date(Date.now() - 120 * 86_400_000).toISOString().slice(0, 10);
   const [orders, parcels] = await Promise.all([
-    getWooOrdersForSync(OPEN_STATUSES, since),
+    getWebsiteOrdersForSync(OPEN_STATUSES, since),
     getPathaoPortalOrders(),
   ]);
 
@@ -90,7 +90,7 @@ export async function syncOrdersWithPathao({ dryRun = false, history = false } =
   const claimed = new Set(orders.map(o => o.consignmentId).filter(Boolean));
   const hasOrderId = (p: PathaoPortalOrder) => /^\d+$/.test(String(p.merchant_order_id || '').trim());
   const days = (from: string, to: string) => (Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 86_400_000;
-  const nearbyByPhone = (o: WooOrder, maxDays: number) =>
+  const nearbyByPhone = (o: WebsiteOrder, maxDays: number) =>
     (byPhone.get(phone10(o.phone)) || []).filter(p => {
       const d = days(o.dateCreated, p.order_created_at);
       return d >= 0 && d <= maxDays && !claimed.has(p.order_consignment_id) && !hasOrderId(p);
@@ -130,9 +130,9 @@ export async function syncOrdersWithPathao({ dryRun = false, history = false } =
     claimed.add(parcel.order_consignment_id);
     const stage = pathaoStage(parcel.order_status);
     const label = pathaoLabel(parcel.order_status);
-    const target = wooStatusForStage(stage);
+    const target = websiteStatusForStage(stage);
     let move = target && canMoveTo(o.status, target) ? target : null;
-    // WooCommerce restocks a cancelled order's items. Right for a recent return; for an
+    // The website restocks a cancelled order's items. Right for a recent return; for an
     // old one the stock was most likely corrected by hand already, so leave it to a person.
     if (move === 'cancelled' && (Date.now() - Date.parse(o.dateCreated)) / 86_400_000 > 60) {
       report.oldReturns.push({ id: o.id, number: o.number, consignmentId: parcel.order_consignment_id, pathaoStatus: label, dateCreated: o.dateCreated.slice(0, 10) });
@@ -162,7 +162,7 @@ export async function syncOrdersWithPathao({ dryRun = false, history = false } =
   }
 
   if (!dryRun && updates.length) {
-    report.applied = await batchUpdateWooOrders(updates);
+    report.applied = await batchUpdateWebsiteOrders(updates);
     dashboardCache.clear();
   }
   return report;

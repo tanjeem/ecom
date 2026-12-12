@@ -19,7 +19,7 @@ type Row = {
 
 /**
  * Profit per product for invoices in [from, to]: invoiced revenue and Pathao
- * fees split across an order's items by their WooCommerce line value, units ×
+ * fees split across an order's items by their website line value, units ×
  * unit cost, return fees from return invoice lines, and the period's ad spend
  * allocated by revenue share.
  */

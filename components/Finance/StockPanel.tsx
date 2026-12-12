@@ -37,7 +37,7 @@ export const StockPanel = () => {
   return (
     <Card
       title={<span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}><Boxes size={15} /> Stock on hand</span>}
-      subtitle="Live from WooCommerce, valued at unit cost · how long each product lasts at the last 30 days’ sales pace"
+      subtitle="Live from the website, valued at unit cost · how long each product lasts at the last 30 days’ sales pace"
       action={<button type="button" onClick={() => reload(true)} aria-label="Refresh stock" style={{ border: '1px solid #e2e7ee', background: '#fff', borderRadius: 7, padding: '5px 8px', cursor: 'pointer', display: 'inline-flex' }}><RefreshCw size={13} /></button>}
     >
       {loading && !data && <div className="fin-loading-bar" />}

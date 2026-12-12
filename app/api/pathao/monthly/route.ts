@@ -45,7 +45,7 @@ export async function GET() {
       if (DELIVERED.has(order.order_status)) {
         buckets[month].delivered += amount;
         buckets[month].deliveredCount++;
-        // Reconstructed from WooCommerce without a final Pathao status
+        // Reconstructed from the website without a final Pathao status
         if (order.order_type === 'Estimated') buckets[month].estimated += amount;
       } else if (RETURNED.has(order.order_status)) {
         buckets[month].returned += amount;

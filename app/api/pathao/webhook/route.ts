@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse, after } from 'next/server';
-import { canMoveTo, pathaoLabel, pathaoStage, wooStatusForStage } from '@/lib/orders/pathaoStatus';
+import { websiteUrl, websiteBasicAuth } from "@/lib/integrations/env";
+import { canMoveTo, pathaoLabel, pathaoStage, websiteStatusForStage } from '@/lib/orders/pathaoStatus';
 import { dashboardCache } from '@/lib/cache';
 import { AccountingEngine } from '@/lib/services/AccountingEngine';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
@@ -11,39 +12,37 @@ export const maxDuration = 60;
 
 const WEBHOOK_SECRET = process.env.PATHAO_WEBHOOK_SECRET || 'f3992ecc-59da-4cbe-a049-a13da2018d51';
 
-function wooAuth() {
-  return Buffer.from(
-    `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`,
-  ).toString('base64');
+function websiteAuth() {
+  return websiteBasicAuth();
 }
 
-function wooBase() {
-  return (process.env.WOOCOMMERCE_URL || '').replace(/\/$/, '');
+function websiteBase() {
+  return websiteUrl();
 }
 
 /**
  * Fetch an order's currently stored Pathao consignment ID meta value and whether it
  * carries the "booked by us" marker, if any.
  */
-async function getOrderPathaoMeta(orderId: number): Promise<{ consignmentId: string | null; bookedByUs: boolean; wooStatus: string | null }> {
-  const res = await fetch(`${wooBase()}/api/dashboard/v1/orders/${orderId}`, {
-    headers: { Authorization: `Basic ${wooAuth()}`, Accept: 'application/json' },
+async function getOrderPathaoMeta(orderId: number): Promise<{ consignmentId: string | null; bookedByUs: boolean; websiteStatus: string | null }> {
+  const res = await fetch(`${websiteBase()}/api/dashboard/v1/orders/${orderId}`, {
+    headers: { Authorization: `Basic ${websiteAuth()}`, Accept: 'application/json' },
     cache: 'no-store',
   });
-  if (!res.ok) return { consignmentId: null, bookedByUs: false, wooStatus: null };
+  if (!res.ok) return { consignmentId: null, bookedByUs: false, websiteStatus: null };
   const order = await res.json() as { status?: string; meta_data?: Array<{ key: string; value: unknown }> };
   const consignmentMeta = order.meta_data?.find((m) => m.key === 'ptc_consignment_id' || m.key === 'pathao_consignment_id');
   const bookedMeta = order.meta_data?.find((m) => m.key === 'ptc_booked_by_us');
   return {
     consignmentId: typeof consignmentMeta?.value === 'string' && consignmentMeta.value ? consignmentMeta.value : null,
     bookedByUs: bookedMeta?.value === '1' || bookedMeta?.value === 1,
-    wooStatus: order.status ?? null,
+    websiteStatus: order.status ?? null,
   };
 }
 
 /**
- * Find WooCommerce order ID by consignment ID stored in meta.
- * Falls back to merchant_order_id if provided (which Pathao sets to the WooCommerce order ID).
+ * Find website order ID by consignment ID stored in meta.
+ * Falls back to merchant_order_id if provided (which Pathao sets to the website order ID).
  *
  * An order is ONLY ever trusted if it carries the `ptc_booked_by_us` marker — written
  * exclusively by our own createPathaoOrder/bulkCreatePathaoOrders calls at booking time.
@@ -53,9 +52,9 @@ async function getOrderPathaoMeta(orderId: number): Promise<{ consignmentId: str
  * account) that happened to attach itself once would keep getting "confirmed" on every
  * subsequent status update for that same consignment ID.
  */
-async function findWooOrderId(consignmentId: string, merchantOrderId?: string): Promise<number | null> {
-  // Pathao sets merchant_order_id to the WooCommerce order number/id when we create orders
-  // (Inbox orders use "IBX-..." so they never collide with numeric WooCommerce IDs.)
+async function findWebsiteOrderId(consignmentId: string, merchantOrderId?: string): Promise<number | null> {
+  // Pathao sets merchant_order_id to the website order number/id when we create orders
+  // (Inbox orders use "IBX-..." so they never collide with numeric website IDs.)
   if (merchantOrderId && !/^IBX-/i.test(merchantOrderId)) {
     const numId = Number.parseInt(merchantOrderId.replace(/\D/g, ''), 10);
     if (!Number.isNaN(numId)) {
@@ -71,8 +70,8 @@ async function findWooOrderId(consignmentId: string, merchantOrderId?: string): 
 
   // Fallback: search by meta key — still requires the booked-by-us marker
   const res = await fetch(
-    `${wooBase()}/api/dashboard/v1/orders?meta_key=ptc_consignment_id&meta_value=${encodeURIComponent(consignmentId)}&per_page=5`,
-    { headers: { Authorization: `Basic ${wooAuth()}`, Accept: 'application/json' }, cache: 'no-store' },
+    `${websiteBase()}/api/dashboard/v1/orders?meta_key=ptc_consignment_id&meta_value=${encodeURIComponent(consignmentId)}&per_page=5`,
+    { headers: { Authorization: `Basic ${websiteAuth()}`, Accept: 'application/json' }, cache: 'no-store' },
   );
   if (!res.ok) return null;
   const orders = await res.json() as Array<{ id: number }>;
@@ -97,18 +96,18 @@ async function findWooOrderId(consignmentId: string, merchantOrderId?: string): 
 }
 
 /**
- * Update WooCommerce order meta with latest Pathao status + consignment ID.
+ * Update website order meta with latest Pathao status + consignment ID.
  */
-async function updateWooOrderMeta(orderId: number, consignmentId: string, status: string) {
+async function updateWebsiteOrderMeta(orderId: number, consignmentId: string, status: string) {
   // Same rules as the background sync (lib/orders/pathaoStatus): picked up → dispatched,
   // delivered → completed, returned → cancelled; orders only move forward.
-  const nextWooStatus = wooStatusForStage(pathaoStage(status));
-  let wooStatusUpdate: string | undefined;
-  if (nextWooStatus) {
-    const { wooStatus } = await getOrderPathaoMeta(orderId);
-    if (wooStatus && canMoveTo(wooStatus, nextWooStatus)) {
-      wooStatusUpdate = nextWooStatus;
-      console.log(`[Pathao Webhook] Order #${orderId}: "${status}" moves WooCommerce status ${wooStatus} → ${nextWooStatus}`);
+  const nextWebsiteStatus = websiteStatusForStage(pathaoStage(status));
+  let websiteStatusUpdate: string | undefined;
+  if (nextWebsiteStatus) {
+    const { websiteStatus } = await getOrderPathaoMeta(orderId);
+    if (websiteStatus && canMoveTo(websiteStatus, nextWebsiteStatus)) {
+      websiteStatusUpdate = nextWebsiteStatus;
+      console.log(`[Pathao Webhook] Order #${orderId}: "${status}" moves website status ${websiteStatus} → ${nextWebsiteStatus}`);
     }
   }
   const label = pathaoLabel(status);
@@ -121,14 +120,14 @@ async function updateWooOrderMeta(orderId: number, consignmentId: string, status
     { key: 'pathao_status', value: label },
   ];
 
-  const res = await fetch(`${wooBase()}/api/dashboard/v1/orders/${orderId}`, {
+  const res = await fetch(`${websiteBase()}/api/dashboard/v1/orders/${orderId}`, {
     method: 'PUT',
     headers: {
-      Authorization: `Basic ${wooAuth()}`,
+      Authorization: `Basic ${websiteAuth()}`,
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
-    body: JSON.stringify({ meta_data: metaData, ...(wooStatusUpdate ? { status: wooStatusUpdate } : {}) }),
+    body: JSON.stringify({ meta_data: metaData, ...(websiteStatusUpdate ? { status: websiteStatusUpdate } : {}) }),
     cache: 'no-store',
   });
 
@@ -190,24 +189,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ received: true, ignored: 'foreign_store' }, { status: 202, headers: secretHeader });
   }
 
-  // Pathao gives webhooks only a few seconds and WooCommerce is slow, so answer
+  // Pathao gives webhooks only a few seconds and the website is slow, so answer
   // now and update the order after the response has gone out.
   if (consignmentId && orderStatus) after(async () => {
     try {
-      const wooOrderId = await findWooOrderId(consignmentId, merchantOrderId);
-      if (wooOrderId) {
-        const updated = await updateWooOrderMeta(wooOrderId, consignmentId, orderStatus);
-        console.log(`[Pathao Webhook] WooCommerce order #${wooOrderId} updated to "${orderStatus}" — success: ${updated}`);
+      const websiteOrderId = await findWebsiteOrderId(consignmentId, merchantOrderId);
+      if (websiteOrderId) {
+        const updated = await updateWebsiteOrderMeta(websiteOrderId, consignmentId, orderStatus);
+        console.log(`[Pathao Webhook] website order #${websiteOrderId} updated to "${orderStatus}" — success: ${updated}`);
         
         // Zero-Leakage Accounting State Machine Hook
         try {
           const orderValue = typeof body.collected_amount === 'number' ? body.collected_amount : 0;
           const fees = typeof body.delivery_charge === 'number' ? body.delivery_charge : 0;
-          // In a full integration, landedCogs would be fetched from Woo order line items cross-referenced with Supabase master_products
+          // In a full integration, landedCogs would be fetched from Website order line items cross-referenced with Supabase master_products
           const landedCogs = 0; 
           
           await AccountingEngine.handleCourierWebhook(
-            wooOrderId.toString(),
+            websiteOrderId.toString(),
             orderStatus.toLowerCase(),
             orderValue,
             fees,
@@ -241,11 +240,11 @@ export async function POST(request: NextRequest) {
           console.log(`[Pathao Webhook] Inbox order ${inboxHit.id} updated to "${label}"`);
           dashboardCache.clear();
         } else {
-          console.warn(`[Pathao Webhook] Could not find WooCommerce or Inbox order for consignment ${consignmentId} / merchant_order_id ${merchantOrderId}`);
+          console.warn(`[Pathao Webhook] Could not find website or Inbox order for consignment ${consignmentId} / merchant_order_id ${merchantOrderId}`);
         }
       }
     } catch (err) {
-      console.error('[Pathao Webhook] Error updating WooCommerce:', err);
+      console.error('[Pathao Webhook] Error updating website:', err);
       // Still return 202 so Pathao doesn't retry endlessly
     }
   });

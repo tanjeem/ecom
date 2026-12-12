@@ -19,7 +19,7 @@ function toCommerceOrder(draft: DraftRow): CommerceOrder {
 
   return {
     id: orderNumber,
-    wooId: 0, // ensures Pathao receives merchant_order_id = "IBX-..." instead of a numeric Woo ID
+    websiteId: 0, // ensures Pathao receives merchant_order_id = "IBX-..." instead of a numeric Website ID
     dateCreated: draft.order_date,
     customer: (draft.name || '').trim(),
     phone: (draft.phone || '').trim(),

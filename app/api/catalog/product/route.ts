@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { invalidateStockSnapshot } from '@/lib/finance/stock';
-import { getWooStockById, saveWooCatalogChanges, type CatalogChange } from '@/lib/integrations/woocommerce';
+import { getWebsiteStockById, saveWebsiteCatalogChanges, type CatalogChange } from '@/lib/integrations/website';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
 
     // Don't overwrite sales that happened while the page was open
     const stockRows = rows.filter(r => r.stock !== undefined);
-    const live = stockRows.length ? await getWooStockById(productId) : new Map<number | null, number>();
+    const live = stockRows.length ? await getWebsiteStockById(productId) : new Map<number | null, number>();
     const moved = stockRows.filter(r => live.get(r.variationId) !== r.stockWas);
     if (moved.length) {
       const list = moved.map(r => `${r.size || 'stock'} is now ${live.get(r.variationId) ?? '?'}`).join(', ');
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
       ...(r.regularPrice !== undefined ? { regularPrice: r.regularPrice, salePrice: r.salePrice } : {}),
       ...(r.stock !== undefined ? { stock: r.stock } : {}),
     }));
-    await saveWooCatalogChanges(productId, changes);
+    await saveWebsiteCatalogChanges(productId, changes);
     invalidateStockSnapshot();
 
     // Stock edits go in the same log as Inventory's adjustments

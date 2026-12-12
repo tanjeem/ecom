@@ -9,7 +9,7 @@ export function GET() {
   return NextResponse.json({ report: lastSyncReport() });
 }
 
-/** Run the Pathao → WooCommerce sync now. `{ dryRun: true }` previews without writing; `{ history: true }` includes old orders. */
+/** Run the Pathao → website sync now. `{ dryRun: true }` previews without writing; `{ history: true }` includes old orders. */
 export async function POST(req: NextRequest) {
   let body: { dryRun?: boolean; history?: boolean } = {};
   try { body = await req.json(); } catch { /* empty body = defaults */ }

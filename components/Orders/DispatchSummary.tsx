@@ -4,7 +4,7 @@ interface DispatchSummaryProps {
   readonly selectedCount: number;
   readonly readyCount: number;
   readonly totalPayable: number;
-  readonly onSyncWooCommerce: () => void;
+  readonly onSyncWebsite: () => void;
   readonly onBulkSendPathao: () => void;
   readonly isLoading?: boolean;
   readonly log?: string;
@@ -14,7 +14,7 @@ export const DispatchSummary: React.FC<DispatchSummaryProps> = ({
   selectedCount,
   readyCount,
   totalPayable,
-  onSyncWooCommerce,
+  onSyncWebsite,
   onBulkSendPathao,
   isLoading = false,
   log = 'Waiting for courier action.',
@@ -44,12 +44,12 @@ export const DispatchSummary: React.FC<DispatchSummaryProps> = ({
       <div className="toolbar-buttons dispatch-actions">
         <button
           className="secondary-action"
-          id="sync-woocommerce"
+          id="sync-website"
           type="button"
-          onClick={onSyncWooCommerce}
+          onClick={onSyncWebsite}
           disabled={isLoading}
         >
-          <span>🔄 Sync Woo Orders</span>
+          <span>🔄 Sync Website Orders</span>
         </button>
         <button
           className="primary-action"

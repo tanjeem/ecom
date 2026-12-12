@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { websiteUrl } from "@/lib/integrations/env";
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { DRAFTS, loadInboxCatalog } from '@/lib/inbox/scan';
 import { syncInboxPathaoIfStale } from '@/lib/inbox/pathao';
 import { dhakaDay } from '@/lib/inbox/extract';
 
-const wooAdmin = (process.env.WOOCOMMERCE_URL || '').replace(/\/$/, '');
+const websiteAdmin = websiteUrl();
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 /**
@@ -49,7 +50,7 @@ export async function GET(req: NextRequest) {
         else if (r.status === 'skipped') d.skipped++;
         else if (r.status === 'pending' || r.status === 'confirming') d.pending++;
       }
-      return NextResponse.json({ today: dhakaDay(new Date().toISOString()), days, wooAdmin });
+      return NextResponse.json({ today: dhakaDay(new Date().toISOString()), days, websiteAdmin });
     }
 
     if (sp.get('confirmed')) {
@@ -76,7 +77,7 @@ export async function GET(req: NextRequest) {
         loadInboxCatalog().catch(() => []),
       ]);
       if (error) throw new Error(error.message);
-      return NextResponse.json({ drafts: data ?? [], catalog, wooAdmin, today: dhakaDay(new Date().toISOString()) });
+      return NextResponse.json({ drafts: data ?? [], catalog, websiteAdmin, today: dhakaDay(new Date().toISOString()) });
     }
 
     const date = sp.get('date');
@@ -86,7 +87,7 @@ export async function GET(req: NextRequest) {
       loadInboxCatalog().catch(() => []),
     ]);
     if (error) throw new Error(error.message);
-    return NextResponse.json({ drafts: data ?? [], catalog, wooAdmin });
+    return NextResponse.json({ drafts: data ?? [], catalog, websiteAdmin });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : 'Could not load inbox orders' }, { status: 500 });
   }

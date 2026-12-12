@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectedTotal, priceNote, pricePayload, priceProblems, pricingView, type WooPricingOrder } from '../priceEdit';
+import { expectedTotal, priceNote, pricePayload, priceProblems, pricingView, type WebsitePricingOrder } from '../priceEdit';
 
-const order = (over: Partial<WooPricingOrder> = {}): WooPricingOrder => ({
+const order = (over: Partial<WebsitePricingOrder> = {}): WebsitePricingOrder => ({
   id: 8465, status: 'processing', total: '3300', total_tax: '0',
   line_items: [
     { id: 1, name: 'Hazel | Denim Jacket - L', quantity: 1, subtotal: '1610', total: '1610' },

@@ -80,7 +80,7 @@ export const InventoryView: React.FC = () => {
     return [...list].sort(by[sort]);
   }, [products, q, filter, sort]);
 
-  if (loading && !data) return <section className="view"><LoadingState label="Loading stock and sales from WooCommerce…" /></section>;
+  if (loading && !data) return <section className="view"><LoadingState label="Loading stock and sales from the website…" /></section>;
   if (error && !data) return <section className="view"><ErrorState message="Could not load inventory" hint={error} onRetry={() => reload(true)} /></section>;
   if (!data) return null;
 
@@ -160,7 +160,7 @@ export const InventoryView: React.FC = () => {
             style={{ border: '1px solid #d9dee6', background: '#fff', borderRadius: 8, padding: '6px 10px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', gap: 5, alignItems: 'center' }}>
             <Download size={13} /> Count sheet
           </button>
-          <button type="button" onClick={() => reload(true)} disabled={loading} aria-label="Refresh from WooCommerce"
+          <button type="button" onClick={() => reload(true)} disabled={loading} aria-label="Refresh from the website"
             style={{ border: '1px solid #d9dee6', background: '#fff', borderRadius: 8, padding: '6px 10px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', gap: 5, alignItems: 'center' }}>
             <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} /> Refresh
           </button>
@@ -228,7 +228,7 @@ export const InventoryView: React.FC = () => {
           </table>
         </div>
         <p style={{ margin: '10px 0 0', fontSize: '0.7rem', color: '#94a3b8' }}>
-          Live from WooCommerce, updated {new Date(data.asOf).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. Sales are orders placed (cancelled excluded). Click a product to adjust stock.
+          Live from the website, updated {new Date(data.asOf).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. Sales are orders placed (cancelled excluded). Click a product to adjust stock.
         </p>
       </Card>
 
@@ -400,7 +400,7 @@ const SaleValue = ({ products }: { products: Product[] }) => {
           At {100 - level}% off, {belowCost.length} product{belowCost.length > 1 ? 's sell' : ' sells'} below cost: {belowCost.slice(0, 5).map(p => p.name).join(', ')}{belowCost.length > 5 ? '…' : ''}.
         </p>
       )}
-      <p style={{ margin: '10px 0 0', fontSize: '0.7rem', color: '#94a3b8' }}>Live prices and stock from WooCommerce · cost from Finance → Products · courier fees and returns not included.</p>
+      <p style={{ margin: '10px 0 0', fontSize: '0.7rem', color: '#94a3b8' }}>Live prices and stock from the website · cost from Finance → Products · courier fees and returns not included.</p>
     </Card>
   );
 };
@@ -594,7 +594,7 @@ const ProductPanel = ({ product: p, onClose, onSaved, onError }: { product: Prod
             style={{ width: '100%', border: '1px solid #d9dee6', borderRadius: 8, padding: '8px 10px', fontSize: '0.82rem', marginBottom: 10 }} />
           <button type="button" disabled={!valid || busy} onClick={submit}
             style={{ width: '100%', border: 'none', borderRadius: 9, padding: '10px', fontWeight: 800, fontSize: '0.86rem', cursor: valid && !busy ? 'pointer' : 'default', background: valid ? '#0f172a' : '#cbd5e1', color: '#fff' }}>
-            {busy ? 'Saving to WooCommerce…' : 'Save stock'}
+            {busy ? 'Saving to the website…' : 'Save stock'}
           </button>
           <p style={{ margin: '8px 0 0', fontSize: '0.7rem', color: '#94a3b8' }}>Updates the live stock on your website and records the change below.</p>
         </div>

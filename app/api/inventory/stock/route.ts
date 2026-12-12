@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { getStockSnapshot, invalidateStockSnapshot } from '@/lib/finance/stock';
-import { getWooStock, setWooStock } from '@/lib/integrations/woocommerce';
+import { getWebsiteStock, setWebsiteStock } from '@/lib/integrations/website';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,9 +21,9 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * Change a stock count in WooCommerce and log it. `mode: 'add'` adds `quantity`
+ * Change a stock count on the website and log it. `mode: 'add'` adds `quantity`
  * (negative to remove); `mode: 'set'` sets the count outright (a stock take).
- * The "before" figure is read live from WooCommerce, not from the cache.
+ * The "before" figure is read live from the website, not from the cache.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -38,10 +38,10 @@ export async function POST(req: NextRequest) {
     if (!REASONS.has(b.reason)) return NextResponse.json({ error: 'Pick a reason' }, { status: 400 });
     if (b.mode === 'set' && qty < 0) return NextResponse.json({ error: 'Stock can’t be negative' }, { status: 400 });
 
-    const before = await getWooStock(productId, variationId);
+    const before = await getWebsiteStock(productId, variationId);
     const target = b.mode === 'set' ? qty : before + qty;
     if (target < 0) return NextResponse.json({ error: `Only ${before} in stock — can’t remove ${-qty}` }, { status: 400 });
-    const after = await setWooStock(productId, variationId, target);
+    const after = await setWebsiteStock(productId, variationId, target);
 
     const { error } = await supabase.from('inv_adjustments').insert({
       product_id: productId, variation_id: variationId,

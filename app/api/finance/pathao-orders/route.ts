@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPathaoBookedAmount, getPathaoPortalOrders, type PathaoPortalOrder } from '@/lib/integrations/pathao';
-import { getWooOrderTotals } from '@/lib/integrations/woocommerce';
+import { getWebsiteOrderTotals } from '@/lib/integrations/website';
 import { pathaoLabel, pathaoStage } from '@/lib/orders/pathaoStatus';
 import { amountReplaced, getParcelAmounts, rememberParcelAmounts, saveParcelAmounts } from '@/lib/orders/parcelAmounts';
 
@@ -67,7 +67,7 @@ export async function GET(req: NextRequest) {
 
     // Paid returns and partial deliveries seen for the first time no longer carry the
     // booked amount in Pathao's list: read it from the parcel's own Pathao record, then
-    // fall back to the WooCommerce order total (the amount we book with)
+    // fall back to the website order total (the amount we book with)
     let unknown = raw.filter(p => !booked.has(p.order_consignment_id) && amountReplaced(p.order_status || ''));
     if (unknown.length) {
       const found: { consignment_id: string; amount: number; merchant_order_id: string | null; source: string }[] = [];
@@ -84,12 +84,12 @@ export async function GET(req: NextRequest) {
     }
     if (unknown.length) {
       const totals = await Promise.race([
-        getWooOrderTotals(unknown.map(orderId)),
+        getWebsiteOrderTotals(unknown.map(orderId)),
         new Promise<Map<number, number>>(r => setTimeout(() => r(new Map()), 8000)),
       ]).catch(() => new Map<number, number>());
       const found = unknown.filter(p => totals.has(orderId(p)));
       for (const p of found) booked.set(p.order_consignment_id, totals.get(orderId(p))!);
-      await saveParcelAmounts(found.map(p => ({ consignment_id: p.order_consignment_id, amount: totals.get(orderId(p))!, merchant_order_id: String(p.merchant_order_id), source: 'woocommerce' })));
+      await saveParcelAmounts(found.map(p => ({ consignment_id: p.order_consignment_id, amount: totals.get(orderId(p))!, merchant_order_id: String(p.merchant_order_id), source: 'website' })));
     }
 
     const parcels: SentParcel[] = raw.map(p => {

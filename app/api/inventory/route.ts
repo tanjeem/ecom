@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { hasEnv, requiredWooEnv } from "@/lib/integrations/env";
+import { websiteUrl, websiteBasicAuth, websiteConfigured } from "@/lib/integrations/env";
 
-type WooProduct = {
+type WebsiteProduct = {
   id: number;
   name: string;
   sku: string;
@@ -13,7 +13,7 @@ type WooProduct = {
   variations: number[];
 };
 
-type WooVariation = {
+type WebsiteVariation = {
   id: number;
   sku: string;
   stock_quantity: number | null;
@@ -32,19 +32,17 @@ type InventoryItem = {
 
 type LowStockEntry = { sku: string; product: string; current: number; reorderPoint: number };
 
-function getWooBaseURL() {
-  return (process.env.WOOCOMMERCE_URL || "").replace(/\/$/, "");
+function getWebsiteBaseURL() {
+  return websiteUrl();
 }
 
-async function wooFetch<T>(endpoint: string): Promise<T> {
-  const auth = Buffer.from(
-    `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`
-  ).toString("base64");
-  const res = await fetch(`${getWooBaseURL()}/api/dashboard/v1${endpoint}`, {
+async function websiteFetch<T>(endpoint: string): Promise<T> {
+  const auth = websiteBasicAuth();
+  const res = await fetch(`${getWebsiteBaseURL()}/api/dashboard/v1${endpoint}`, {
     headers: { Authorization: `Basic ${auth}`, Accept: "application/json" },
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`WooCommerce ${endpoint} failed: ${res.status}`);
+  if (!res.ok) throw new Error(`Website ${endpoint} failed: ${res.status}`);
   return res.json() as Promise<T>;
 }
 
@@ -62,7 +60,7 @@ function emptyMatrix(): Record<SizeKey, number> {
   return { S: 0, M: 0, L: 0, XL: 0 };
 }
 
-function buildItem(totalStock: number, product: WooProduct, color: string, sizes: Record<SizeKey, number>): InventoryItem {
+function buildItem(totalStock: number, product: WebsiteProduct, color: string, sizes: Record<SizeKey, number>): InventoryItem {
   const weeklyDemand = Math.max(5, Math.round(totalStock * 0.3));
   const percentage = Math.min(100, Math.round((weeklyDemand / Math.max(1, totalStock)) * 100));
   const price = Number.parseFloat(product.price) || 0;
@@ -70,8 +68,8 @@ function buildItem(totalStock: number, product: WooProduct, color: string, sizes
 }
 
 function processVariation(
-  v: WooVariation,
-  product: WooProduct,
+  v: WebsiteVariation,
+  product: WebsiteProduct,
   sizes: Record<SizeKey, number>,
   color: string,
   lowStock: LowStockEntry[],
@@ -100,14 +98,14 @@ function processVariation(
 }
 
 async function processProduct(
-  product: WooProduct,
+  product: WebsiteProduct,
   lowStock: LowStockEntry[],
 ): Promise<InventoryItem | null> {
   const sizes = emptyMatrix();
   let color = "";
 
   if (product.type === "variable" && product.variations.length > 0) {
-    const variations = await wooFetch<WooVariation[]>(
+    const variations = await websiteFetch<WebsiteVariation[]>(
       `/products/${product.id}/variations?per_page=100`
     );
     for (const v of variations) {
@@ -136,12 +134,12 @@ function mockInventory(): InventoryItem[] {
 }
 
 export async function GET() {
-  if (!hasEnv(requiredWooEnv)) {
+  if (!websiteConfigured()) {
     return NextResponse.json({ items: mockInventory(), lowStock: [], isMock: true });
   }
 
   try {
-    const products = await wooFetch<WooProduct[]>(
+    const products = await websiteFetch<WebsiteProduct[]>(
       "/products?per_page=100&status=publish&orderby=title&order=asc"
     );
 

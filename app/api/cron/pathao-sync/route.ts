@@ -5,7 +5,7 @@ import { refreshInboxPathaoStatuses } from '@/lib/inbox/pathao';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-/** Daily Pathao → WooCommerce & Inbox order sync (Vercel cron, see vercel.json). */
+/** Daily Pathao → website & Inbox order sync (Vercel cron, see vercel.json). */
 export async function GET() {
   try {
     const [r, inbox] = await Promise.all([

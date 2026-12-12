@@ -43,9 +43,9 @@ const isNew = (r: Row) => r.id == null;
  * piece), the delivery charge and a discount. The total follows; typing a total
  * sets the discount.
  */
-export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
+export function PriceEditor({ orderId, websiteId, onClose, onSaved }: {
   readonly orderId: string;
-  readonly wooId: number;
+  readonly websiteId: number;
   readonly onClose: () => void;
   readonly onSaved: (msg: string, total: number) => void;
 }) {
@@ -61,7 +61,7 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
 
   useEffect(() => {
     let live = true;
-    fetch(`/api/orders/${wooId}/price`)
+    fetch(`/api/orders/${websiteId}/price`)
       .then(async r => { const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || `Could not load (${r.status})`); return j as Loaded; })
       .then(j => {
         if (!live) return;
@@ -75,7 +75,7 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
       })
       .catch(e => { if (live) setLoadError(e.message); });
     return () => { live = false; };
-  }, [wooId]);
+  }, [websiteId]);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
@@ -127,7 +127,7 @@ export function PriceEditor({ orderId, wooId, onClose, onSaved }: {
     setBusy(true);
     setSaveError(null);
     try {
-      const res = await fetch(`/api/orders/${wooId}/price`, {
+      const res = await fetch(`/api/orders/${websiteId}/price`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           items: rows.filter(r => !isNew(r)).map(r => ({ id: r.id, unitPrice: n(r.price), quantity: r.removed ? 0 : r.qty })),

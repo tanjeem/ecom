@@ -1,10 +1,10 @@
-// Links invoiced Pathao deliveries to the WooCommerce products they carried,
+// Links invoiced Pathao deliveries to the website products they carried,
 // and resolves what each unit cost to make. Powers per-unit COGS in the
 // summary and the Products profitability view.
 
 import { supabase } from '@/lib/supabase';
 import { dashboardCache } from '@/lib/cache';
-import { getWooOrderLineItems, type WooLineItem } from '@/lib/integrations/woocommerce';
+import { getWebsiteOrderLineItems, type WebsiteLineItem } from '@/lib/integrations/website';
 import type { PathaoInvoiceLine } from '@/lib/integrations/pathao';
 
 export type CogsMethod = 'per_unit' | 'cash';
@@ -44,21 +44,21 @@ export async function getProductCosts(): Promise<Map<number, { name: string; uni
   return new Map((data || []).map((r: any) => [Number(r.product_id), { name: r.name, unit_cost: Number(r.unit_cost) }]));
 }
 
-// ─── Woo line items, cached (an order's items never change once shipped) ─────
+// ─── Website line items, cached (an order's items never change once shipped) ─────
 
 const ITEMS_CACHE_KEY = 'woo_order_line_items_v1';
-let _items: Record<string, WooLineItem[]> | null = null;
+let _items: Record<string, WebsiteLineItem[]> | null = null;
 
-export async function lineItemsFor(orderIds: string[]): Promise<Map<string, WooLineItem[]>> {
-  if (!_items) _items = dashboardCache.get<Record<string, WooLineItem[]>>(ITEMS_CACHE_KEY) || {};
+export async function lineItemsFor(orderIds: string[]): Promise<Map<string, WebsiteLineItem[]>> {
+  if (!_items) _items = dashboardCache.get<Record<string, WebsiteLineItem[]>>(ITEMS_CACHE_KEY) || {};
   const missing = [...new Set(orderIds)].filter(id => id && /^\d+$/.test(id) && !(id in _items!));
   if (missing.length) {
     try {
-      const fetched = await getWooOrderLineItems(missing.map(Number));
+      const fetched = await getWebsiteOrderLineItems(missing.map(Number));
       for (const id of missing) _items[id] = fetched.get(Number(id)) || []; // [] = order gone; don't refetch
       dashboardCache.set(ITEMS_CACHE_KEY, _items, 30 * 24 * 60 * 60 * 1000);
     } catch (e) {
-      console.error('[finance] WooCommerce line items unavailable:', e);
+      console.error('[finance] website line items unavailable:', e);
     }
   }
   return new Map(orderIds.filter(id => _items![id]).map(id => [id, _items![id]]));
@@ -69,7 +69,7 @@ export async function lineItemsFor(orderIds: string[]): Promise<Map<string, WooL
 export interface CostContext {
   costs: Map<number, { name: string; unit_cost: number }>;
   fallbackUnitCost: number;
-  items: Map<string, WooLineItem[]>;
+  items: Map<string, WebsiteLineItem[]>;
   /** Average units per linked delivery — used for deliveries we can't link */
   avgUnits: number;
 }

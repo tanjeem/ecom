@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getWooCatalog, setWooMenuOrder } from '@/lib/integrations/woocommerce';
+import { getWebsiteCatalog, setWebsiteMenuOrder } from '@/lib/integrations/website';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -15,11 +15,11 @@ export async function POST(req: NextRequest) {
     if (!Array.isArray(ids) || !ids.length || ids.some(id => !Number.isInteger(id) || id <= 0) || new Set(ids).size !== ids.length) {
       return NextResponse.json({ error: 'ids must be a list of product ids' }, { status: 400 });
     }
-    const current = await getWooCatalog();
+    const current = await getWebsiteCatalog();
     const live = new Map(current.map(p => [p.id, p.menuOrder]));
     const order = [...ids.filter((id: number) => live.has(id)), ...current.map(p => p.id).filter(id => !ids.includes(id))];
     const updates = order.map((id, i) => ({ id, menuOrder: i + 1 })).filter(u => live.get(u.id) !== u.menuOrder);
-    if (updates.length) await setWooMenuOrder(updates);
+    if (updates.length) await setWebsiteMenuOrder(updates);
     // "moved" = products whose place on the shop changed; renumbering alone doesn't count
     const moved = order.filter((id, i) => current[i]?.id !== id).length;
     return NextResponse.json({ moved, written: updates.length, total: order.length });

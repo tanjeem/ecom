@@ -3,13 +3,13 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { clearInboxCatalogCache, DRAFTS, loadInboxCatalog, type DraftRow } from '@/lib/inbox/scan';
 import { draftEdits, draftProblems } from '@/lib/inbox/draftEdits';
 import { bookInboxDraftsToPathao, inboxOrderNumber } from '@/lib/inbox/pathao';
-import { deductWooStock } from '@/lib/integrations/woocommerce';
+import { deductWebsiteStock } from '@/lib/integrations/website';
 import { dashboardCache } from '@/lib/cache';
 
 /**
  * POST { ...edits, allowDuplicate?, sendToPathao?, storeId? }
- * Confirms an inbox order without creating a WooCommerce order (so website
- * orders & ad ROAS metrics stay separate), deducts stock from WooCommerce,
+ * Confirms an inbox order without creating a website order (so website
+ * orders & ad ROAS metrics stay separate), deducts stock from the website,
  * and optionally books the parcel straight to Pathao.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -44,12 +44,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!claimed) return NextResponse.json({ error: 'Someone else is confirming this order — reload.' }, { status: 409 });
 
   try {
-    await deductWooStock(draft.items);
+    await deductWebsiteStock(draft.items);
     clearInboxCatalogCache();
   } catch (e) {
     await supabaseAdmin.from(DRAFTS).update({ status: 'pending' }).eq('id', id).eq('status', 'confirming');
     return NextResponse.json(
-      { error: e instanceof Error ? `Could not update WooCommerce stock: ${e.message}` : 'Could not update WooCommerce stock' },
+      { error: e instanceof Error ? `Could not update website stock: ${e.message}` : 'Could not update website stock' },
       { status: 502 },
     );
   }

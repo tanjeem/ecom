@@ -3,7 +3,7 @@
 
 export const DISCOUNT_FEE = 'Discount';
 
-export type WooPricingOrder = {
+export type WebsitePricingOrder = {
   id: number;
   status: string;
   total: string;
@@ -50,7 +50,7 @@ const num = (s: string | number | undefined | null) => Number(s) || 0;
 const isQty = (q: number) => Number.isInteger(q) && q >= 0 && q <= 999;
 
 /** Each existing line as it will be after the change. */
-function linesAfter(o: WooPricingOrder, c: PriceChange) {
+function linesAfter(o: WebsitePricingOrder, c: PriceChange) {
   const want = new Map(c.items.map(i => [i.id, i]));
   return o.line_items.map(li => {
     const w = want.get(li.id);
@@ -60,7 +60,7 @@ function linesAfter(o: WooPricingOrder, c: PriceChange) {
 }
 
 /** The order's prices as the editor shows them. */
-export function pricingView(o: WooPricingOrder): PricingView {
+export function pricingView(o: WebsitePricingOrder): PricingView {
   const ours = o.fee_lines.find(f => f.name === DISCOUNT_FEE);
   const blocked =
     o.status === 'trash' ? 'This order is in the Trash.'
@@ -91,7 +91,7 @@ export function pricingView(o: WooPricingOrder): PricingView {
 }
 
 /** Problems with a requested change, in plain words; empty when it's fine. */
-export function priceProblems(o: WooPricingOrder, c: PriceChange): string[] {
+export function priceProblems(o: WebsitePricingOrder, c: PriceChange): string[] {
   const out: string[] = [];
   const ids = new Set(o.line_items.map(li => li.id));
   for (const it of c.items) {
@@ -113,16 +113,16 @@ export function priceProblems(o: WooPricingOrder, c: PriceChange): string[] {
   return [...new Set(out)];
 }
 
-/** The total WooCommerce should arrive at after the change. */
-export function expectedTotal(o: WooPricingOrder, c: PriceChange): number {
+/** The total the website should arrive at after the change. */
+export function expectedTotal(o: WebsitePricingOrder, c: PriceChange): number {
   const v = pricingView(o);
   const items = linesAfter(o, c).reduce((s, l) => s + money(l.unitPrice * l.quantity), 0)
     + (c.added ?? []).reduce((s, a) => s + money(a.unitPrice * a.quantity), 0);
   return money(items + c.delivery + v.otherFees - c.discount);
 }
 
-/** The WooCommerce order update for a change (only what differs), or null if nothing changes. */
-export function pricePayload(o: WooPricingOrder, c: PriceChange): Record<string, unknown> | null {
+/** The website order update for a change (only what differs), or null if nothing changes. */
+export function pricePayload(o: WebsitePricingOrder, c: PriceChange): Record<string, unknown> | null {
   const v = pricingView(o);
   const payload: Record<string, unknown> = {};
 
@@ -165,7 +165,7 @@ export function pricePayload(o: WooPricingOrder, c: PriceChange): Record<string,
 const tk = (n: number) => `৳${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 /** A short private note for the order's history, e.g. "Hazel - L: ৳1,610 → ৳1,510 each; total ৳1,690 → ৳1,590". */
-export function priceNote(o: WooPricingOrder, c: PriceChange, user: string | null): string {
+export function priceNote(o: WebsitePricingOrder, c: PriceChange, user: string | null): string {
   const v = pricingView(o);
   const parts: string[] = [];
   for (const { li, quantity, unitPrice, wasUnit } of linesAfter(o, c)) {

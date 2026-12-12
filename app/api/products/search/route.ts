@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { websiteUrl, websiteBasicAuth, websiteConfigured } from "@/lib/integrations/env";
 
-type WooProduct = {
+type WebsiteProduct = {
   id: number;
   name: string;
   price: string;
@@ -14,12 +15,10 @@ export async function GET(request: NextRequest) {
   const q = (request.nextUrl.searchParams.get("q") || "").trim();
   if (!q) return NextResponse.json({ products: [] });
 
-  const base = (process.env.WOOCOMMERCE_URL || "").replace(/\/$/, "");
-  const auth = Buffer.from(
-    `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`,
-  ).toString("base64");
+  const base = websiteUrl();
+  const auth = websiteBasicAuth();
 
-  if (!base || !process.env.WOOCOMMERCE_CONSUMER_KEY) {
+  if (!websiteConfigured()) {
     return NextResponse.json({ products: [] });
   }
 
@@ -32,7 +31,7 @@ export async function GET(request: NextRequest) {
 
     if (!res.ok) return NextResponse.json({ products: [] });
 
-    const raw = (await res.json()) as WooProduct[];
+    const raw = (await res.json()) as WebsiteProduct[];
     const products = Array.isArray(raw)
       ? raw.map((p) => ({
           id: p.id,

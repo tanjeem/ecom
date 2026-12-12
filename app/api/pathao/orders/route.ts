@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createPathaoOrder } from "@/lib/integrations/pathao";
-import { claimWooOrderBooking, releaseWooOrderBooking, updateWooOrderPathaoMeta } from "@/lib/integrations/woocommerce";
+import { claimWebsiteOrderBooking, releaseWebsiteOrderBooking, updateWebsiteOrderPathaoMeta } from "@/lib/integrations/website";
 import type { CommerceOrder } from "@/lib/types/commerce";
 import { dashboardCache } from "@/lib/cache";
 
-type BookResult = { orderId: string; wooId: number; consignmentId: string; status: string; deliveryFee: number };
+type BookResult = { orderId: string; websiteId: number; consignmentId: string; status: string; deliveryFee: number };
 type BookError  = { orderId: string | undefined; error: string };
 
 export async function POST(request: NextRequest) {
@@ -23,20 +23,20 @@ export async function POST(request: NextRequest) {
     const results = await Promise.allSettled(
       orders.map(async (order) => {
         // The website admin can book too: whoever claims the order first books it
-        await claimWooOrderBooking(order.wooId);
+        await claimWebsiteOrderBooking(order.websiteId);
         let pathao;
         try {
           pathao = await createPathaoOrder(order, storeId);
         } catch (e) {
-          await releaseWooOrderBooking(order.wooId).catch(() => {});
+          await releaseWebsiteOrderBooking(order.websiteId).catch(() => {});
           throw e;
         }
         try {
-          await updateWooOrderPathaoMeta(order.wooId, pathao.consignmentId, pathao.status, pathao.deliveryFee);
+          await updateWebsiteOrderPathaoMeta(order.websiteId, pathao.consignmentId, pathao.status, pathao.deliveryFee);
         } catch {
           throw new Error(`Booked with Pathao (${pathao.consignmentId}), but the website could not be updated. Do not book it again.`);
         }
-        return { orderId: order.id, wooId: order.wooId, consignmentId: pathao.consignmentId, status: pathao.status, deliveryFee: pathao.deliveryFee };
+        return { orderId: order.id, websiteId: order.websiteId, consignmentId: pathao.consignmentId, status: pathao.status, deliveryFee: pathao.deliveryFee };
       }),
     );
 

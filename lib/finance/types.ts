@@ -98,7 +98,7 @@ export interface FinanceSummary {
     unitsSold: number;
     /** Share of units priced with a product-specific cost rather than the default */
     pricedShare: number;
-    /** Share of invoiced deliveries linked to a WooCommerce order */
+    /** Share of invoiced deliveries linked to a website order */
     linkedShare: number;
     fallbackUnitCost: number;
     /** Production purchases in the range — inventory under the per-unit method */

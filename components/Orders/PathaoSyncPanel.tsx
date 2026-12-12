@@ -9,7 +9,7 @@ const ago = (iso: string) => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
 
-/** Result of the last Pathao → WooCommerce sync, with the orders that need a person. */
+/** Result of the last Pathao → website sync, with the orders that need a person. */
 export const PathaoSyncPanel = ({ report, onDismiss }: { report: SyncReport; onDismiss: () => void }) => {
   const [open, setOpen] = useState(false);
   const s = report.summary;

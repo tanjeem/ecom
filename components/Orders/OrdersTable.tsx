@@ -109,7 +109,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
   const allSelected = orders.length > 0 && selectedOrders.length === orders.length;
 
   const statusSelect = (order: CommerceOrder) => {
-    const isTrash = order.wooStatus === 'trash';
+    const isTrash = order.websiteStatus === 'trash';
     const sc = isTrash ? { bg: '#fee2e2', color: '#991b1b', accent: '#dc2626' } : (STATUS_STYLE[order.status] ?? STATUS_STYLE.paid);
     return (
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={(e) => e.stopPropagation()}>

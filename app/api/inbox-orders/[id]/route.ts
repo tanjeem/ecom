@@ -2,14 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { clearInboxCatalogCache, DRAFTS, type DraftRow } from '@/lib/inbox/scan';
 import { draftEdits } from '@/lib/inbox/draftEdits';
-import { deductWooStock, restoreWooStock } from '@/lib/integrations/woocommerce';
+import { deductWebsiteStock, restoreWebsiteStock } from '@/lib/integrations/website';
 import { dashboardCache } from '@/lib/cache';
 
 const ALLOWED_STATUSES = new Set(['pending', 'skipped', 'confirmed', 'cancelled', 'trash']);
 
 /**
  * PATCH — save edits to a pending draft, update Pathao parcel status / clear consignment,
- * or transition order status (including cancelled / trash with automatic WooCommerce stock sync).
+ * or transition order status (including cancelled / trash with automatic website stock sync).
  */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -42,7 +42,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     update.pathao_status = (!val || val === 'Not Booked') && !existing.pathao_consignment_id ? null : (val || null);
   }
 
-  // Status transitions & WooCommerce stock synchronization
+  // Status transitions & website stock synchronization
   const targetStatus = typeof body.status === 'string' ? body.status : undefined;
   if (targetStatus !== undefined) {
     if (!ALLOWED_STATUSES.has(targetStatus)) {
@@ -54,12 +54,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // Leaving active confirmed state -> restore stock if it was deducted
       if (existing.stock_deducted && targetStatus !== 'confirmed') {
         try {
-          await restoreWooStock(existing.items ?? []);
+          await restoreWebsiteStock(existing.items ?? []);
           clearInboxCatalogCache();
           update.stock_deducted = false;
         } catch (e) {
           return NextResponse.json(
-            { error: e instanceof Error ? `Could not restore WooCommerce stock: ${e.message}` : 'Could not restore WooCommerce stock' },
+            { error: e instanceof Error ? `Could not restore website stock: ${e.message}` : 'Could not restore website stock' },
             { status: 502 },
           );
         }
@@ -68,13 +68,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // Moving into confirmed state -> deduct stock if not currently deducted
       if (targetStatus === 'confirmed' && !existing.stock_deducted) {
         try {
-          await deductWooStock(existing.items ?? []);
+          await deductWebsiteStock(existing.items ?? []);
           clearInboxCatalogCache();
           update.stock_deducted = true;
           if (!existing.confirmed_at) update.confirmed_at = new Date().toISOString();
         } catch (e) {
           return NextResponse.json(
-            { error: e instanceof Error ? `Could not deduct WooCommerce stock: ${e.message}` : 'Could not deduct WooCommerce stock' },
+            { error: e instanceof Error ? `Could not deduct website stock: ${e.message}` : 'Could not deduct website stock' },
             { status: 502 },
           );
         }

@@ -104,7 +104,7 @@ export const FinanceProducts: React.FC = () => {
 
       <div style={{ background: '#fff', border: '1px solid #e2e7ee', borderRadius: 10, overflow: 'hidden' }}>
         {rows.length === 0 ? (
-          <EmptyState bare icon={Package} title={`No invoiced sales linked to products in ${label}`} hint="Deliveries link to products through the WooCommerce order id on the Pathao parcel." />
+          <EmptyState bare icon={Package} title={`No invoiced sales linked to products in ${label}`} hint="Deliveries link to products through the website order id on the Pathao parcel." />
         ) : (
           <div style={{ overflowX: 'auto', maxHeight: '70vh' }}>
             <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, minWidth: 980 }}>
@@ -158,7 +158,7 @@ export const FinanceProducts: React.FC = () => {
                 ))}
                 {u.orders > 0 && (
                   <tr style={{ background: '#fafbfc' }}>
-                    <td style={{ ...cell, textAlign: 'left', color: '#64748b', fontStyle: 'italic' }} title="Parcels without a WooCommerce order id — priced at the default unit cost">Orders not linked to a product ({u.orders})</td>
+                    <td style={{ ...cell, textAlign: 'left', color: '#64748b', fontStyle: 'italic' }} title="Parcels without a website order id — priced at the default unit cost">Orders not linked to a product ({u.orders})</td>
                     <td style={{ ...cell, color: '#94a3b8' }}>{fmt(data.fallbackUnitCost)}</td>
                     <td style={{ ...cell, color: '#94a3b8' }}>—</td>
                     <td style={cell}>{fmt(u.revenue)}</td>
@@ -176,7 +176,7 @@ export const FinanceProducts: React.FC = () => {
         )}
       </div>
       <p style={{ margin: 0, fontSize: '0.7rem', color: '#94a3b8', lineHeight: 1.5 }}>
-        Revenue and Pathao fees come from paid invoices, split across an order’s items by WooCommerce line value. Returns come from return invoices.
+        Revenue and Pathao fees come from paid invoices, split across an order’s items by website line value. Returns come from return invoices.
         Ad spend ({fmt(data.adSpend)}) is shared out by revenue. Rent, salary and other overheads are not allocated to products.
       </p>
       <StockPanel />

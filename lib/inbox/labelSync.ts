@@ -117,7 +117,7 @@ export async function syncListedChats(
   });
 
   if (actionable.length) {
-    // Warm the WooCommerce catalog once instead of N times inside parallel setChatDate calls
+    // Warm the website catalog once instead of N times inside parallel setChatDate calls
     await loadInboxCatalog().catch(() => []);
     for (let i = 0; i < actionable.length; i += 4) {
       await Promise.all(actionable.slice(i, i + 4).map(async (m) => {

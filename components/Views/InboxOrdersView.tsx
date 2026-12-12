@@ -672,9 +672,9 @@ function ConfirmedOrdersPanel({
 
   const changeStatus = async (id: string, status: 'confirmed' | 'cancelled' | 'trash') => {
     const labelMap = {
-      confirmed: 'Restored to Confirmed (WooCommerce stock deducted)',
-      cancelled: 'Marked Cancelled (WooCommerce stock restored)',
-      trash: 'Moved to Trash (WooCommerce stock restored)',
+      confirmed: 'Restored to Confirmed (website stock deducted)',
+      cancelled: 'Marked Cancelled (website stock restored)',
+      trash: 'Moved to Trash (website stock restored)',
     };
     await patchDraft(id, { status }, labelMap[status]);
     setSelected((prev) => prev.filter((x) => x !== id));
@@ -1009,11 +1009,11 @@ function ChatExcerpt({ messages, detailsAt }: { messages: Msg[]; detailsAt: stri
 // ── Draft Editor Detail Pane ─────────────────────────────────────────────────
 
 function DraftReviewer({
-  draft, catalog, wooAdmin, storeId, onChanged, onMoved, onBackMobile,
+  draft, catalog, websiteAdmin, storeId, onChanged, onMoved, onBackMobile,
 }: {
   draft: Draft;
   catalog: Product[];
-  wooAdmin: string;
+  websiteAdmin: string;
   storeId: number | null;
   onChanged: (d: Draft) => void;
   onMoved: (conversationId: string, d: Draft | null, day: string | null) => void;
@@ -1191,7 +1191,7 @@ function DraftReviewer({
               <b>Possible duplicate:</b> phone already has website order{draft.duplicate_of.length > 1 ? 's' : ''}{' '}
               {draft.duplicate_of.map((o, i) => (
                 <span key={o.id}>{i ? ', ' : ''}
-                  {wooAdmin ? <a href={`${wooAdmin}/admin/orders?search=${o.number ?? o.id}`} target="_blank" rel="noreferrer" style={{ color: '#8f1f1f', fontWeight: 700 }}>#{o.number ?? o.id}</a> : <b>#{o.number ?? o.id}</b>}
+                  {websiteAdmin ? <a href={`${websiteAdmin}/admin/orders?search=${o.number ?? o.id}`} target="_blank" rel="noreferrer" style={{ color: '#8f1f1f', fontWeight: 700 }}>#{o.number ?? o.id}</a> : <b>#{o.number ?? o.id}</b>}
                   {' '}({dhakaTime(o.date)}, {o.status}, ৳{o.total})
                 </span>
               ))}.
@@ -1304,7 +1304,7 @@ function DraftReviewer({
 
           {dupAsk && (
             <div style={{ background: '#fdecec', border: '1px solid #f5c2c2', borderRadius: 8, padding: 10, fontSize: '0.8rem', color: '#8f1f1f', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <AlertTriangle size={14} /> Duplicate phone on WooCommerce. Confirm anyway?
+              <AlertTriangle size={14} /> Duplicate phone on the website. Confirm anyway?
               <button type="button" onClick={() => run(dupAsk, true)} disabled={!!busy} style={btn(C.red)}>Yes, confirm</button>
               <button type="button" onClick={() => setDupAsk('')} style={btn('#fff', C.ink, C.line)}>Cancel</button>
             </div>
@@ -1321,7 +1321,7 @@ function DraftReviewer({
       {/* Action footer */}
       <div className="ibx-action-footer" style={{ padding: '12px 16px', borderTop: `1px solid ${C.line}`, background: '#f8fafc', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <button type="button" onClick={() => run('confirm')} disabled={!!blocker || !!busy}
-          title={blocker ?? 'Confirm & deduct WooCommerce stock (stays separate from WooCommerce orders)'}
+          title={blocker ?? 'Confirm & deduct website stock (stays separate from website orders)'}
           style={{ ...btn(blocker ? '#9ccfb2' : C.green), cursor: blocker ? 'not-allowed' : 'pointer', minHeight: 38 }}>
           {busy === 'confirm' ? <Loader2 size={14} className="spin" /> : <CheckCircle size={14} />} Confirm Order
         </button>
@@ -1344,12 +1344,12 @@ function DraftReviewer({
 // ── Tab 2: Unified Needs Review Workspace ────────────────────────────────────
 
 function ReviewQueuePanel({
-  drafts, catalog, wooAdmin, today, loading, storeId,
+  drafts, catalog, websiteAdmin, today, loading, storeId,
   onChanged, onMoved, onScanDay, scanning, initialSelectedId,
 }: {
   drafts: Draft[] | null;
   catalog: Product[];
-  wooAdmin: string;
+  websiteAdmin: string;
   today: string;
   loading: boolean;
   storeId: number | null;
@@ -1581,7 +1581,7 @@ function ReviewQueuePanel({
                 key={`${activeEntry.draft.id}:${activeEntry.draft.updated_at}`}
                 draft={activeEntry.draft}
                 catalog={catalog}
-                wooAdmin={wooAdmin}
+                websiteAdmin={websiteAdmin}
                 storeId={storeId}
                 onChanged={onChanged}
                 onMoved={onMoved}
@@ -1816,7 +1816,7 @@ export function InboxOrdersView() {
   const [confirmedLoading, setConfirmedLoading] = useState(false);
   const [confirmedFilter, setConfirmedFilter] = useState<ConfirmedFilter>('all');
   const [catalog, setCatalog] = useState<Product[]>([]);
-  const [wooAdmin, setWooAdmin] = useState('');
+  const [websiteAdmin, setWebsiteAdmin] = useState('');
   const [mode, setMode] = useState<'confirmed' | 'review' | 'chats'>('confirmed');
   const [scanning, setScanning] = useState(false);
   const [stores, setStores] = useState<PathaoStore[]>([]);
@@ -1851,10 +1851,10 @@ export function InboxOrdersView() {
   const loadQueue = useCallback(async (quiet = false) => {
     if (!quiet) setQueueLoading(true);
     try {
-      const r = await api<{ drafts: Draft[]; catalog: Product[]; wooAdmin?: string; today?: string }>('/api/inbox-orders?queue=1');
+      const r = await api<{ drafts: Draft[]; catalog: Product[]; websiteAdmin?: string; today?: string }>('/api/inbox-orders?queue=1');
       setQueueDrafts(r.drafts);
       if (r.catalog?.length) setCatalog(r.catalog);
-      if (r.wooAdmin) setWooAdmin(r.wooAdmin);
+      if (r.websiteAdmin) setWebsiteAdmin(r.websiteAdmin);
       if (r.today) setToday((t) => t || r.today!);
     } catch (e) { if (!quiet) setError((e as Error).message); }
     finally { if (!quiet) setQueueLoading(false); }
@@ -2073,7 +2073,7 @@ export function InboxOrdersView() {
             Auto-sync live
           </button>
           <span className="ibx-nav-note" style={{ fontSize: '0.75rem', color: '#64748b' }}>
-            Separate from WooCommerce · deducts stock on confirm
+            Separate from website orders · deducts stock on confirm
           </span>
         </div>
       </div>
@@ -2115,7 +2115,7 @@ export function InboxOrdersView() {
         <ReviewQueuePanel
           drafts={queueDrafts}
           catalog={catalog}
-          wooAdmin={wooAdmin}
+          websiteAdmin={websiteAdmin}
           today={today}
           loading={queueLoading}
           storeId={storeId}

@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createWooProduct, getWooCatalog, type NewProductInput } from '@/lib/integrations/woocommerce';
+import { createWebsiteProduct, getWebsiteCatalog, type NewProductInput } from '@/lib/integrations/website';
 import { deletePhotoUploads, isUploadUrl } from '@/lib/productUploads';
 import { invalidateStockSnapshot } from '@/lib/finance/stock';
 
 export const dynamic = 'force-dynamic';
-// WordPress downloads every photo while creating the product
+// The website downloads every photo while creating the product
 export const maxDuration = 60;
 
 const PRICE = /^\d{1,7}(\.\d{1,2})?$/;
@@ -19,7 +19,7 @@ function checkPrice(label: string, r: PriceRow): string | null {
   return null;
 }
 
-/** Create a product in WooCommerce. See `NewProductInput`; `position: 'top' | 'bottom'` places it on the shop. */
+/** Create a product on the website. See `NewProductInput`; `position: 'top' | 'bottom'` places it on the shop. */
 export async function POST(req: NextRequest) {
   try {
     const b = await req.json();
@@ -45,15 +45,15 @@ export async function POST(req: NextRequest) {
     }
 
     // First on the shop = below the current #1; last = after the current last
-    const orders = (await getWooCatalog()).map(p => p.menuOrder);
+    const orders = (await getWebsiteCatalog()).map(p => p.menuOrder);
     const menuOrder = b.position === 'bottom' ? Math.max(0, ...orders) + 1 : Math.min(1, ...orders) - 1;
 
-    const created = await createWooProduct({
+    const created = await createWebsiteProduct({
       name, status: b.status === 'draft' ? 'draft' : 'publish', categoryIds,
       description: String(b.description || '').slice(0, 20_000), shortDescription: String(b.shortDescription || '').slice(0, 5_000),
       imageUrls, menuOrder, sizes, simple,
     });
-    // WordPress has its own copies now
+    // The website has its own copies now
     await deletePhotoUploads(imageUrls);
     invalidateStockSnapshot();
     return NextResponse.json(created);

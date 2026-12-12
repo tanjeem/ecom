@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAllWooOrders } from '@/lib/integrations/woocommerce';
+import { getAllWebsiteOrders } from '@/lib/integrations/website';
 import { pathaoFetch, getPathaoPortalOrders, getPathaoInvoices } from '@/lib/integrations/pathao';
 import { fetchMetaCampaignInsights } from '@/lib/integrations/meta';
 import { metaUsdToBdt } from '@/lib/finance/types';
 import type { CommerceOrder, OrderStatus } from '@/lib/types/commerce';
-import { ORDER_STATUSES, STATUS_WOO_SLUGS } from '@/lib/orderStatus';
+import { ORDER_STATUSES, STATUS_WEBSITE_SLUGS } from '@/lib/orderStatus';
 import { dashboardCache } from '@/lib/cache';
 
 // Dashboard for any date range (from/to, inclusive, YYYY-MM-DD) with an
@@ -13,7 +13,7 @@ import { dashboardCache } from '@/lib/cache';
 
 const CACHE_TTL = 5 * 60 * 1000;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const ALL_SLUGS = ORDER_STATUSES.flatMap((s) => STATUS_WOO_SLUGS[s]).join(',');
+const ALL_SLUGS = ORDER_STATUSES.flatMap((s) => STATUS_WEBSITE_SLUGS[s]).join(',');
 
 const DELIVERED = new Set(['Delivered', 'Partial Delivery']);
 const RETURNED = new Set(['Return', 'Paid Return', 'Returned To Merchant', 'Returned to Merchant', 'Return In Transit', 'Delivery Failed']);
@@ -33,7 +33,7 @@ function datesBetween(from: string, to: string): string[] {
 
 /** Orders placed in [from, to]. `full` adds line items and meta (needed for products and packed status). */
 function fetchOrders(from: string, to: string, full: boolean) {
-  return getAllWooOrders(new URLSearchParams({
+  return getAllWebsiteOrders(new URLSearchParams({
     status: ALL_SLUGS,
     after: `${from}T00:00:00`,
     before: `${addDays(to, 1)}T00:00:00`,
@@ -141,7 +141,7 @@ async function courierSummary(from: string, to: string) {
 
 /** Open orders across the store (not just this period), grouped by how long they've waited. */
 async function dispatchBacklog() {
-  const open = await getAllWooOrders(new URLSearchParams({
+  const open = await getAllWebsiteOrders(new URLSearchParams({
     status: 'processing,pending,packed,on-hold',
     _fields: 'id,number,status,total,date_created,meta_data',
   }));

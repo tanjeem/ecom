@@ -33,7 +33,7 @@ type Ops = {
   settings: { dailyCapacity: number | null; leadTimeDays: number; slaHours: number; checklist: Record<string, boolean> };
   errors: Record<string, string>;
 };
-type WaitingOrder = { id: string; wooId: number; customer: string; status: OrderStatus; total: number; items: string; created: string; ageHours: number };
+type WaitingOrder = { id: string; websiteId: number; customer: string; status: OrderStatus; total: number; items: string; created: string; ageHours: number };
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const axisProps = { tick: { fontSize: 11, fill: CHART.axis }, axisLine: false, tickLine: false } as const;

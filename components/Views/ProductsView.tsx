@@ -98,7 +98,7 @@ export const ProductsView: React.FC = () => {
   const byId = useMemo(() => new Map((data?.products || []).map(p => [p.id, p])), [data]);
   const dirty = order.length > 0 && order.join() !== saved.join();
 
-  // Fresh data from WooCommerce: take its order, unless there's an unsaved arrangement to keep
+  // Fresh data from the website: take its order, unless there's an unsaved arrangement to keep
   useEffect(() => {
     if (!data) return;
     const ids = data.products.map(p => p.id);
@@ -186,7 +186,7 @@ export const ProductsView: React.FC = () => {
     }
   };
 
-  if (loading && !data) return <section className="view"><LoadingState label="Loading products from WooCommerce…" /></section>;
+  if (loading && !data) return <section className="view"><LoadingState label="Loading products from the website…" /></section>;
   if (error && !data) return <section className="view"><ErrorState message="Could not load products" hint={error} onRetry={() => reload()} /></section>;
 
   const products = data?.products || [];
@@ -251,7 +251,7 @@ export const ProductsView: React.FC = () => {
             {SORTS.map(({ id, label, icon: Icon, needsViews, hint }) => {
               const off = !perf || (needsViews && !viewsOk);
               return (
-                <button key={id} type="button" onClick={() => sortBy(id)} disabled={off} title={off && needsViews && perf ? 'Needs Jetpack views (see below)' : hint}
+                <button key={id} type="button" onClick={() => sortBy(id)} disabled={off} title={off && needsViews && perf ? 'Needs product page views (see below)' : hint}
                   style={{ ...btn, opacity: off ? 0.45 : 1, cursor: off ? 'default' : 'pointer',
                     ...(sortedBy === id ? { background: '#eef2ff', borderColor: '#6366f1', color: '#3730a3' } : {}) }}>
                   <Icon size={13} /> {label}
@@ -262,9 +262,7 @@ export const ProductsView: React.FC = () => {
         </div>
         {perf && !viewsOk && (
           <div style={{ marginTop: 10, fontSize: '0.74rem', color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', lineHeight: 1.5 }}>
-            {perf.views.connected
-              ? <>Couldn’t read views from Jetpack: {perf.views.error}</>
-              : <>Product views come from Jetpack Stats on your WordPress site. To connect them: WordPress admin → Users → Profile → <b>Application Passwords</b> → name it “Shop admin” → Add, then send me the password and your WordPress username. Sorting by orders works now.</>}
+            Product page views aren’t available from the new website yet, so sorting by views and conversion is off. Sorting by orders works.
           </div>
         )}
       </Card>
@@ -294,7 +292,7 @@ export const ProductsView: React.FC = () => {
               </button>
             ))}
           </div>
-          <button type="button" style={btn} onClick={() => reload()} disabled={loading} aria-label="Reload from WooCommerce">
+          <button type="button" style={btn} onClick={() => reload()} disabled={loading} aria-label="Reload from the website">
             <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} /> Refresh
           </button>
         </div>
@@ -506,7 +504,7 @@ const ProductEditor = ({ product, onClose, onSaved, onError }: {
       });
       const j = await res.json();
       if (!res.ok || j.error) throw new Error(j.error || `Save failed (${res.status})`);
-      onSaved(`${product.name}: ${diff.length} size${diff.length === 1 ? '' : 's'} updated on WooCommerce.${j.logged === false ? ' (Stock log could not be written.)' : ''}`);
+      onSaved(`${product.name}: ${diff.length} size${diff.length === 1 ? '' : 's'} updated on the website.${j.logged === false ? ' (Stock log could not be written.)' : ''}`);
     } catch (e: any) {
       onError(e.message);
       setBusy(false);
@@ -604,7 +602,7 @@ const ProductEditor = ({ product, onClose, onSaved, onError }: {
           <button type="button" style={btn} onClick={onClose} disabled={busy}>Cancel</button>
           <button type="button" onClick={save} disabled={busy || !diff.length || problems.length > 0}
             style={{ ...btn, background: diff.length && !problems.length ? '#0f172a' : '#f1f5f9', color: diff.length && !problems.length ? '#fff' : '#94a3b8', borderColor: 'transparent', padding: '7px 14px' }}>
-            {busy ? <Spinner size={13} /> : <Save size={13} />} Save to WooCommerce
+            {busy ? <Spinner size={13} /> : <Save size={13} />} Save to website
           </button>
         </div>
       </div>

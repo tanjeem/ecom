@@ -1,5 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { getWooCatalog, getWooOrdersWithPhones, type WooOrderByPhone } from '@/lib/integrations/woocommerce';
+import { getWebsiteCatalog, getWebsiteOrdersWithPhones, type WebsiteOrderByPhone } from '@/lib/integrations/website';
 import {
   listConversationsSince, listConversationsWithLast, fetchMessagesSince, conversationForUser, getConversation, labelsForUser,
   type Conversation, type Platform,
@@ -62,7 +62,7 @@ export function clearInboxCatalogCache() {
 /** Website products in the shape the chat reader needs (cached 10 minutes). */
 export async function loadInboxCatalog(): Promise<CatalogProduct[]> {
   if (catalogCache && Date.now() - catalogCache.at < 10 * 60_000) return catalogCache.data;
-  const raw = await getWooCatalog();
+  const raw = await getWebsiteCatalog();
   const data = raw.map((p) => ({
     id: p.id,
     name: p.name,
@@ -122,13 +122,13 @@ async function ordersIn(c: Conversation, catalog: CatalogProduct[], labels: Chat
 }
 
 /** Website orders around a day (±3 days), for duplicate warnings. */
-function nearbyOrders(day: string): Promise<WooOrderByPhone[]> {
+function nearbyOrders(day: string): Promise<WebsiteOrderByPhone[]> {
   const start = dhakaDayStart(day);
-  return getWooOrdersWithPhones(ymd(new Date(start.getTime() - 3 * DAY)), ymd(new Date(start.getTime() + 4 * DAY)));
+  return getWebsiteOrdersWithPhones(ymd(new Date(start.getTime() - 3 * DAY)), ymd(new Date(start.getTime() + 4 * DAY)));
 }
 
 /** Insert or refresh the draft for one chat on one day. Edited drafts keep their fields; placed/skipped ones are left alone. */
-async function upsertDraft(c: Conversation, o: OrderCandidate, day: string, row: DraftRow | undefined, nearby: WooOrderByPhone[]): Promise<'added' | 'updated' | 'kept'> {
+async function upsertDraft(c: Conversation, o: OrderCandidate, day: string, row: DraftRow | undefined, nearby: WebsiteOrderByPhone[]): Promise<'added' | 'updated' | 'kept'> {
   const duplicates = o.phone
     ? nearby.filter((w) => w.phone === o.phone && w.id !== row?.woo_order_id).map(({ id, number, status, total, date }) => ({ id, number, status, total, date }))
     : [];

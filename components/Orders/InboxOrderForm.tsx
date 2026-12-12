@@ -604,7 +604,7 @@ export const InboxOrderForm: React.FC<InboxOrderFormProps> = ({ onSubmit }) => {
           <button type="submit" disabled={status === 'loading'}
             style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, background: status === 'loading' ? '#93c5fd' : '#2563eb', color: '#fff', border: 'none', borderRadius: 8, padding: '13px 16px', fontSize: '0.92rem', fontWeight: 700, cursor: status === 'loading' ? 'not-allowed' : 'pointer', boxShadow: '0 2px 10px rgba(37,99,235,0.3)' }}>
             <Plus size={17} />
-            {status === 'loading' ? 'Creating…' : 'Create in WooCommerce'}
+            {status === 'loading' ? 'Creating…' : 'Create on website'}
           </button>
 
           {status === 'success' && (
@@ -734,7 +734,7 @@ export const BulkOrderForm: React.FC = () => {
       <div>
         <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#68707a', marginBottom: 4 }}>
           Paste multiple orders — separate blocks with <code style={{ background: '#f3f4f6', borderRadius: 3, padding: '1px 5px' }}>---</code> or a blank line.
-          Products are auto-matched from your WooCommerce catalog.
+          Products are auto-matched from your website catalog.
         </label>
         <textarea
           rows={10} value={pasteText} onChange={handleChange}
@@ -813,7 +813,7 @@ export const BulkOrderForm: React.FC = () => {
           <button type="button" onClick={handleCreateAll} disabled={creating || allDone}
             style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: creating || allDone ? '#93c5fd' : '#2563eb', color: '#fff', border: 'none', borderRadius: 8, padding: '11px 16px', fontSize: '0.9rem', fontWeight: 700, cursor: creating || allDone ? 'not-allowed' : 'pointer' }}>
             <Plus size={16} />
-            {creating ? 'Creating orders…' : allDone ? 'All created ✓' : `Create All ${rows.length} Orders in WooCommerce`}
+            {creating ? 'Creating orders…' : allDone ? 'All created ✓' : `Create All ${rows.length} Orders on Website`}
           </button>
         </>
       )}

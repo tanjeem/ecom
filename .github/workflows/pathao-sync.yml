@@ -1,4 +1,4 @@
-# Keeps WooCommerce order statuses in step with Pathao every 15 minutes.
+# Keeps website order statuses in step with Pathao every 15 minutes.
 # Vercel's free plan only allows daily cron jobs, so GitHub calls the sync
 # endpoint instead. Needs the CRON_SECRET repository secret (same value as on Vercel).
 name: Pathao order sync
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Sync WooCommerce with Pathao
+      - name: Sync website orders with Pathao
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |

@@ -1,5 +1,5 @@
 // One place for order statuses: labels, colours, and how each maps to
-// WooCommerce status slugs (for reading, filtering and writing).
+// Website status slugs (for reading, filtering and writing).
 
 import type { OrderStatus } from '@/lib/types/commerce';
 
@@ -25,8 +25,8 @@ export const STATUS_STYLE: Record<OrderStatus, { bg: string; color: string; acce
   cancelled:  { bg: '#f1f5f9', color: '#475569', accent: '#64748b' },
 };
 
-/** WooCommerce slugs that count as each status (for server-side filtering and totals). */
-export const STATUS_WOO_SLUGS: Record<OrderStatus, string[]> = {
+/** Website slugs that count as each status (for server-side filtering and totals). */
+export const STATUS_WEBSITE_SLUGS: Record<OrderStatus, string[]> = {
   paid: ['processing', 'pending'],
   packed: ['packed'],
   dispatched: ['dispatched'],
@@ -36,8 +36,8 @@ export const STATUS_WOO_SLUGS: Record<OrderStatus, string[]> = {
   cancelled: ['cancelled'],
 };
 
-/** Slug written to WooCommerce when staff set a status in the app. */
-export const STATUS_TO_WOO: Record<OrderStatus, string> = {
+/** Slug written to the website when staff set a status in the app. */
+export const STATUS_TO_WEBSITE: Record<OrderStatus, string> = {
   paid: 'processing',
   packed: 'packed',
   dispatched: 'dispatched',

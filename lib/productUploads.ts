@@ -1,7 +1,6 @@
-// Product photos on their way into WooCommerce. WooCommerce can only import an
-// image from a URL, so the browser uploads each photo here (Supabase Storage,
-// public bucket) and WordPress copies it into its Media Library when the product
-// is created. The copies here are deleted afterwards.
+// Product photos on their way to the website. The website imports an image
+// from a URL, so the browser uploads each photo here (Supabase Storage,
+// public bucket) and the website copies it when the product is created. The copies here are deleted afterwards.
 import { createClient } from '@supabase/supabase-js';
 
 export const UPLOAD_BUCKET = 'product-uploads';

@@ -23,7 +23,7 @@ function portal(overrides: Partial<PathaoPortalOrder>): PathaoPortalOrder {
   };
 }
 
-test('matches manual exchange parcel created on Pathao portal with old Woo merchant_order_id', () => {
+test('matches manual exchange parcel created on Pathao portal with old Website merchant_order_id', () => {
   const match = findPortalMatchForDraft(
     {
       order_number: 'IBX-3A0EA1AE',

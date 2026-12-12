@@ -1,13 +1,13 @@
 import type { CommerceOrder, InboxOrderInput, OrderStatus } from "@/lib/types/commerce";
-import { hasEnv, requiredWooEnv } from "./env";
-import type { WooPricingOrder } from "@/lib/orders/priceEdit";
+import { websiteUrl, websiteBasicAuth, websiteConfigured } from "./env";
+import type { WebsitePricingOrder } from "@/lib/orders/priceEdit";
 
-type WooMeta = {
+type WebsiteMeta = {
   key: string;
   value: string;
 };
 
-type WooOrder = {
+type WebsiteOrder = {
   id: number;
   number?: string;
   status: string;
@@ -38,25 +38,23 @@ type WooOrder = {
     meta_data?: Array<{ key?: string; display_key?: string; value?: unknown; display_value?: unknown }>;
   }>;
   fee_lines?: Array<{ name: string }>;
-  meta_data?: WooMeta[];
+  meta_data?: WebsiteMeta[];
 };
 
-function getWooBaseURL() {
-  const url = process.env.WOOCOMMERCE_URL;
-  if (!url) throw new Error("WOOCOMMERCE_URL is not configured");
-  return url.replace(/\/$/, "");
+function getWebsiteBaseURL() {
+  const url = websiteUrl();
+  if (!url) throw new Error("WEBSITE_URL is not configured");
+  return url;
 }
 
-async function wooFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  if (!hasEnv(requiredWooEnv)) {
-    throw new Error("WooCommerce credentials are not configured");
+async function websiteFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  if (!websiteConfigured()) {
+    throw new Error("Website API credentials are not configured");
   }
 
-  const auth = Buffer.from(
-    `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`,
-  ).toString("base64");
+  const auth = websiteBasicAuth();
 
-  const response = await fetch(`${getWooBaseURL()}/api/dashboard/v1${endpoint}`, {
+  const response = await fetch(`${getWebsiteBaseURL()}/api/dashboard/v1${endpoint}`, {
     ...options,
     headers: {
       Authorization: `Basic ${auth}`,
@@ -70,21 +68,21 @@ async function wooFetch<T>(endpoint: string, options: RequestInit = {}): Promise
   const data = text ? JSON.parse(text) : null;
 
   if (!response.ok) {
-    throw new Error(data?.message || `WooCommerce request failed with ${response.status}`);
+    throw new Error(data?.message || `Website request failed with ${response.status}`);
   }
 
   return data as T;
 }
 
-export type WooOrderLite = Pick<WooOrder, "id" | "status" | "total" | "date_created" | "meta_data">;
+export type WebsiteOrderLite = Pick<WebsiteOrder, "id" | "status" | "total" | "date_created" | "meta_data">;
 
 /**
- * Fetch every WooCommerce order created in [after, before) with only the fields
+ * Fetch every website order created in [after, before) with only the fields
  * finance needs. Used to reconstruct history Pathao no longer returns.
  * Dates are YYYY-MM-DD (store local time).
  */
-export async function getWooOrdersInRange(after: string, before: string): Promise<WooOrderLite[]> {
-  const all: WooOrderLite[] = [];
+export async function getWebsiteOrdersInRange(after: string, before: string): Promise<WebsiteOrderLite[]> {
+  const all: WebsiteOrderLite[] = [];
   for (let page = 1; page <= 50; page++) {
     const params = new URLSearchParams({
       per_page: "100",
@@ -94,26 +92,26 @@ export async function getWooOrdersInRange(after: string, before: string): Promis
       before: `${before}T00:00:00`,
       _fields: "id,status,total,date_created,meta_data",
     });
-    const rows = await wooFetch<WooOrderLite[]>(`/orders?${params}`);
+    const rows = await websiteFetch<WebsiteOrderLite[]>(`/orders?${params}`);
     all.push(...rows);
     if (rows.length < 100) break;
   }
   return all;
 }
 
-export type WooOrderByPhone = { id: number; number?: string; status: string; total: string; date: string; phone: string };
+export type WebsiteOrderByPhone = { id: number; number?: string; status: string; total: string; date: string; phone: string };
 
 /** Orders created in [after, before) with their billing phone (last 11 digits), for duplicate checks. */
-export async function getWooOrdersWithPhones(after: string, before: string): Promise<WooOrderByPhone[]> {
+export async function getWebsiteOrdersWithPhones(after: string, before: string): Promise<WebsiteOrderByPhone[]> {
   type Row = { id: number; number?: string; status: string; total: string; date_created: string; billing?: { phone?: string } };
-  const all: WooOrderByPhone[] = [];
+  const all: WebsiteOrderByPhone[] = [];
   for (let page = 1; page <= 10; page++) {
     const params = new URLSearchParams({
       per_page: "100", page: String(page), status: "any",
       after: `${after}T00:00:00`, before: `${before}T00:00:00`,
       _fields: "id,number,status,total,date_created,billing",
     });
-    const rows = await wooFetch<Row[]>(`/orders?${params}`);
+    const rows = await websiteFetch<Row[]>(`/orders?${params}`);
     for (const r of rows) {
       all.push({ id: r.id, number: r.number, status: r.status, total: r.total, date: r.date_created, phone: (r.billing?.phone ?? "").replace(/\D/g, "").slice(-11) });
     }
@@ -130,23 +128,23 @@ function splitName(name: string) {
   };
 }
 
-function normalizeStatus(wooStatus: string, threadopsStatus?: string): OrderStatus {
-  // _threadops_status meta takes priority (used for "packed" which has no WooCommerce equivalent)
+function normalizeStatus(websiteStatus: string, threadopsStatus?: string): OrderStatus {
+  // _threadops_status meta takes priority (used for "packed" which has no website equivalent)
   if (threadopsStatus === "packed") return "packed";
   if (threadopsStatus === "hold") return "hold";
   if (threadopsStatus === "returned") return "returned";
   if (threadopsStatus === "cancelled") return "cancelled";
-  if (wooStatus === "packed") return "packed";
-  if (wooStatus === "dispatched") return "dispatched";
-  if (wooStatus === "on-hold") return "hold";
-  if (wooStatus === "cancelled") return "cancelled";
-  if (wooStatus === "refunded" || wooStatus === "failed") return "returned";
-  if (wooStatus === "completed") return "completed";
-  if (wooStatus === "processing" || wooStatus === "pending") return "paid";
+  if (websiteStatus === "packed") return "packed";
+  if (websiteStatus === "dispatched") return "dispatched";
+  if (websiteStatus === "on-hold") return "hold";
+  if (websiteStatus === "cancelled") return "cancelled";
+  if (websiteStatus === "refunded" || websiteStatus === "failed") return "returned";
+  if (websiteStatus === "completed") return "completed";
+  if (websiteStatus === "processing" || websiteStatus === "pending") return "paid";
   return "paid";
 }
 
-export function normalizeWooOrder(order: WooOrder): CommerceOrder {
+export function normalizeWebsiteOrder(order: WebsiteOrder): CommerceOrder {
   const shipping = order.shipping || {};
   const billing = order.billing || {};
   const lineItems = order.line_items || [];
@@ -155,14 +153,14 @@ export function normalizeWooOrder(order: WooOrder): CommerceOrder {
 
   return {
     id: `#${order.number || order.id}`,
-    wooId: order.id,
+    websiteId: order.id,
     adminUrl: order.admin_url,
-    source: meta._threadops_source || "WooCommerce",
+    source: meta._threadops_source || "Website",
     customer:
       `${billing.first_name || shipping.first_name || ""} ${billing.last_name || shipping.last_name || ""}`.trim() ||
       "Customer",
     phone: billing.phone || meta.customer_phone || "",
-    // Billing first: checkout fills it and it's what gets edited in wp-admin; shipping is often a stale copy
+    // Billing first: checkout fills it and it's what gets edited in the website admin; shipping is often a stale copy
     address: billing.address_1 || shipping.address_1 || meta.customer_address || "",
     items:
       lineItems.map((item) => item.name).join(", ") ||
@@ -171,7 +169,7 @@ export function normalizeWooOrder(order: WooOrder): CommerceOrder {
       "Order item",
     payment: order.payment_method_title || order.payment_method || "Unknown",
     status: normalizeStatus(order.status, meta._threadops_status),
-    wooStatus: order.status,
+    websiteStatus: order.status,
     courier: "Pathao",
     pathaoStatus: meta.ptc_status || meta.pathao_status || "Not Booked",
     pathaoConsignment: meta.ptc_consignment_id || meta.pathao_consignment_id || "",
@@ -180,7 +178,7 @@ export function normalizeWooOrder(order: WooOrder): CommerceOrder {
     deliveryFee: Number(meta.pathao_delivery_fee || 0) || undefined,
     city: billing.city || shipping.city || "",
     margin: "Pending",
-    notes: order.customer_note || "Synced from WooCommerce.",
+    notes: order.customer_note || "Synced from the website.",
     dateCreated: order.date_created || "",
     lineItems: lineItems.map((item) => {
       const sizeMeta = item.meta_data?.find((m) => /^(pa_)?size$/i.test(String(m.key ?? m.display_key ?? '')));
@@ -201,29 +199,27 @@ export function normalizeWooOrder(order: WooOrder): CommerceOrder {
   };
 }
 
-/** Order count per WooCommerce status slug across the whole store (one request). */
-export async function getWooStatusTotals(): Promise<Record<string, number>> {
-  const rows = await wooFetch<Array<{ slug: string; total: number }>>("/reports/orders/totals");
+/** Order count per website status slug across the whole store (one request). */
+export async function getWebsiteStatusTotals(): Promise<Record<string, number>> {
+  const rows = await websiteFetch<Array<{ slug: string; total: number }>>("/reports/orders/totals");
   return Object.fromEntries(rows.map((r) => [r.slug, Number(r.total) || 0]));
 }
 
 /**
- * Fetch a single page of WooCommerce orders with total count metadata.
+ * Fetch a single page of website orders with total count metadata.
  * Used for the paginated Orders view.
  */
-export async function getWooOrdersPage(
+export async function getWebsiteOrdersPage(
   page: number,
   perPage: number,
   status?: string,
   search?: string,
 ): Promise<{ orders: CommerceOrder[]; total: number; totalPages: number }> {
-  if (!hasEnv(requiredWooEnv)) {
+  if (!websiteConfigured()) {
     return { orders: getMockOrders(), total: 3, totalPages: 1 };
   }
 
-  const auth = Buffer.from(
-    `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`,
-  ).toString("base64");
+  const auth = websiteBasicAuth();
 
   const params = new URLSearchParams({
     per_page: String(perPage),
@@ -234,7 +230,7 @@ export async function getWooOrdersPage(
   if (status) params.set("status", status);
   if (search) params.set("search", search);
 
-  const response = await fetch(`${getWooBaseURL()}/api/dashboard/v1/orders?${params}`, {
+  const response = await fetch(`${getWebsiteBaseURL()}/api/dashboard/v1/orders?${params}`, {
     headers: {
       Authorization: `Basic ${auth}`,
       "Content-Type": "application/json",
@@ -249,23 +245,23 @@ export async function getWooOrdersPage(
   const data = text ? JSON.parse(text) : [];
 
   if (!response.ok) {
-    throw new Error(data?.message || `WooCommerce request failed with ${response.status}`);
+    throw new Error(data?.message || `Website request failed with ${response.status}`);
   }
 
-  const orders = Array.isArray(data) ? data.map(normalizeWooOrder) : getMockOrders();
+  const orders = Array.isArray(data) ? data.map(normalizeWebsiteOrder) : getMockOrders();
   return { orders, total, totalPages };
 }
 
 /**
- * Fetch WooCommerce orders.
+ * Fetch website orders.
  * By default returns only the first page (100 newest) for fast UI rendering.
  * Pass paginate:true only when you need the full dataset (e.g. reporting/metrics).
  */
-export async function getWooOrders(
+export async function getWebsiteOrders(
   searchParams: URLSearchParams,
   opts: { paginate?: boolean; perPage?: number } = {},
 ) {
-  if (!hasEnv(requiredWooEnv)) return getMockOrders();
+  if (!websiteConfigured()) return getMockOrders();
 
   const perPage = opts.perPage ?? 100;
 
@@ -286,24 +282,24 @@ export async function getWooOrders(
     if (!opts.paginate) {
       // Fast path: single request, newest orders only
       baseQuery.set("page", "1");
-      const orders = await wooFetch<WooOrder[]>(`/orders?${baseQuery}`);
-      return Array.isArray(orders) ? orders.map(normalizeWooOrder) : getMockOrders();
+      const orders = await websiteFetch<WebsiteOrder[]>(`/orders?${baseQuery}`);
+      return Array.isArray(orders) ? orders.map(normalizeWebsiteOrder) : getMockOrders();
     }
 
     // Full pagination (used by metrics/reporting)
-    const allOrders: WooOrder[] = [];
+    const allOrders: WebsiteOrder[] = [];
     let page = 1;
     while (true) {
       baseQuery.set("page", String(page));
-      const batch = await wooFetch<WooOrder[]>(`/orders?${baseQuery}`);
+      const batch = await websiteFetch<WebsiteOrder[]>(`/orders?${baseQuery}`);
       if (!Array.isArray(batch) || batch.length === 0) break;
       allOrders.push(...batch);
       if (batch.length < perPage) break;
       page++;
     }
-    return allOrders.map(normalizeWooOrder);
+    return allOrders.map(normalizeWebsiteOrder);
   } catch (error) {
-    console.warn("Failed to fetch from WooCommerce, returning mock data:", error);
+    console.warn("Failed to fetch from the website, returning mock data:", error);
     return getMockOrders();
   }
 }
@@ -314,39 +310,37 @@ export async function getWooOrders(
  * parallel. Throws on failure rather than falling back to mock data, so
  * callers can tell the user.
  */
-export async function getAllWooOrders(query: URLSearchParams): Promise<CommerceOrder[]> {
-  if (!hasEnv(requiredWooEnv)) throw new Error("WooCommerce credentials are not configured");
+export async function getAllWebsiteOrders(query: URLSearchParams): Promise<CommerceOrder[]> {
+  if (!websiteConfigured()) throw new Error("Website API credentials are not configured");
 
-  const auth = Buffer.from(
-    `${process.env.WOOCOMMERCE_CONSUMER_KEY}:${process.env.WOOCOMMERCE_CONSUMER_SECRET}`,
-  ).toString("base64");
+  const auth = websiteBasicAuth();
 
   const fetchPage = async (page: number) => {
     const params = new URLSearchParams(query);
     params.set("per_page", "100");
     params.set("page", String(page));
-    const response = await fetch(`${getWooBaseURL()}/api/dashboard/v1/orders?${params}`, {
+    const response = await fetch(`${getWebsiteBaseURL()}/api/dashboard/v1/orders?${params}`, {
       headers: { Authorization: `Basic ${auth}`, Accept: "application/json" },
       cache: "no-store",
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data?.message || `WooCommerce request failed with ${response.status}`);
-    return { rows: data as WooOrder[], totalPages: Number(response.headers.get("X-WP-TotalPages") || 1) };
+    if (!response.ok) throw new Error(data?.message || `Website request failed with ${response.status}`);
+    return { rows: data as WebsiteOrder[], totalPages: Number(response.headers.get("X-WP-TotalPages") || 1) };
   };
 
   const first = await fetchPage(1);
   const rest = await Promise.all(
     Array.from({ length: Math.max(0, first.totalPages - 1) }, (_, i) => fetchPage(i + 2)),
   );
-  return [first, ...rest].flatMap((p) => p.rows).map(normalizeWooOrder);
+  return [first, ...rest].flatMap((p) => p.rows).map(normalizeWebsiteOrder);
 }
 
 function getMockOrders(): CommerceOrder[] {
   return [
     {
       id: "#1001",
-      wooId: 1001,
-      source: "WooCommerce",
+      websiteId: 1001,
+      source: "Website",
       customer: "Ayesha Khan",
       phone: "01700000001",
       address: "Gulshan, Dhaka",
@@ -364,8 +358,8 @@ function getMockOrders(): CommerceOrder[] {
     },
     {
       id: "#1002",
-      wooId: 1002,
-      source: "WooCommerce",
+      websiteId: 1002,
+      source: "Website",
       customer: "Farah Ahmed",
       phone: "01700000002",
       address: "Banani, Dhaka",
@@ -383,8 +377,8 @@ function getMockOrders(): CommerceOrder[] {
     },
     {
       id: "#1003",
-      wooId: 1003,
-      source: "WooCommerce",
+      websiteId: 1003,
+      source: "Website",
       customer: "Noor Hassan",
       phone: "01700000003",
       address: "Dhanmondi, Dhaka",
@@ -410,7 +404,7 @@ export type InboxOrderExtras = {
   meta?: { key: string; value: string }[];
 };
 
-export async function createInboxWooOrder(payload: InboxOrderInput, extras: InboxOrderExtras = {}) {
+export async function createInboxWebsiteOrder(payload: InboxOrderInput, extras: InboxOrderExtras = {}) {
   const name    = String(payload.name    || "").trim();
   const phone   = String(payload.phone   || "").trim();
   const address = String(payload.address || "").trim();
@@ -434,9 +428,9 @@ export async function createInboxWooOrder(payload: InboxOrderInput, extras: Inbo
   const { firstName, lastName } = splitName(name);
   const city = String(payload.city || address.split(",").at(-1) || "").trim();
 
-  // Use line_items for products with WooCommerce IDs; fall back to fee_lines for free-text items
-  const hasWooIds = lines.every((l) => l.productId);
-  const lineItems = hasWooIds
+  // Use line_items for products with website IDs; fall back to fee_lines for free-text items
+  const hasWebsiteIds = lines.every((l) => l.productId);
+  const lineItems = hasWebsiteIds
     ? lines.map((l) => ({
         product_id: Number(l.productId),
         variation_id: l.variationId ? Number(l.variationId) : undefined,
@@ -446,13 +440,13 @@ export async function createInboxWooOrder(payload: InboxOrderInput, extras: Inbo
       }))
     : undefined;
 
-  const feeLines = hasWooIds
+  const feeLines = hasWebsiteIds
     ? undefined
     : lines.map((l) => ({ name: l.product, total: String(l.price * l.qty) }));
 
   const shippingLine = extras.shippingLine ?? (deliveryCharge > 0 ? { title: "Delivery", total: deliveryCharge } : undefined);
 
-  const created = await wooFetch<WooOrder>("/orders", {
+  const created = await websiteFetch<WebsiteOrder>("/orders", {
     method: "POST",
     body: JSON.stringify({
       payment_method: "cod",
@@ -472,7 +466,7 @@ export async function createInboxWooOrder(payload: InboxOrderInput, extras: Inbo
         }],
       } : {}),
       meta_data: [
-        { key: "_threadops_source", value: "Inbox -> Woo" },
+        { key: "_threadops_source", value: "Inbox -> Website" },
         { key: "customer_phone",   value: phone },
         { key: "customer_address", value: address },
         { key: "product_text",     value: productText },
@@ -483,27 +477,27 @@ export async function createInboxWooOrder(payload: InboxOrderInput, extras: Inbo
     }),
   });
 
-  return normalizeWooOrder(created);
+  return normalizeWebsiteOrder(created);
 }
 
-async function wooPutOrder(wooId: number, payload: Record<string, unknown>, label: string): Promise<boolean> {
-  if (!hasEnv(requiredWooEnv)) return false;
+async function websitePutOrder(websiteId: number, payload: Record<string, unknown>, label: string): Promise<boolean> {
+  if (!websiteConfigured()) return false;
   try {
-    await wooFetch(`/orders/${wooId}`, { method: "PUT", body: JSON.stringify(payload) });
+    await websiteFetch(`/orders/${websiteId}`, { method: "PUT", body: JSON.stringify(payload) });
     return true;
   } catch (e) {
-    console.warn(`${label}(${wooId}):`, e);
+    console.warn(`${label}(${websiteId}):`, e);
     return false;
   }
 }
 
 /**
- * Write Pathao consignment ID and status back to a WooCommerce order's meta.
+ * Write Pathao consignment ID and status back to a website order's meta.
  * Called immediately after a successful Pathao booking so the order shows
  * the live consignment ID on next load without waiting for a webhook.
  */
-export async function updateWooOrderPathaoMeta(
-  wooId: number,
+export async function updateWebsiteOrderPathaoMeta(
+  websiteId: number,
   consignmentId: string,
   pathaoStatus: string,
   deliveryFee?: number,
@@ -519,20 +513,20 @@ export async function updateWooOrderPathaoMeta(
   ];
   if (deliveryFee != null) meta.push({ key: "pathao_delivery_fee", value: String(deliveryFee) });
   // Throws on failure: a parcel the website doesn't know about could be booked a second time from its admin.
-  await wooFetch(`/orders/${wooId}`, { method: "PUT", body: JSON.stringify({ meta_data: meta }) });
+  await websiteFetch(`/orders/${websiteId}`, { method: "PUT", body: JSON.stringify({ meta_data: meta }) });
 }
 
 /** Reserve an order for booking. Throws if it already has a parcel or the website admin is booking it. */
-export async function claimWooOrderBooking(wooId: number): Promise<void> {
-  await wooFetch(`/orders/${wooId}/booking`, { method: "POST" });
+export async function claimWebsiteOrderBooking(websiteId: number): Promise<void> {
+  await websiteFetch(`/orders/${websiteId}/booking`, { method: "POST" });
 }
 
-export async function releaseWooOrderBooking(wooId: number): Promise<void> {
-  await wooFetch(`/orders/${wooId}/booking`, { method: "DELETE" });
+export async function releaseWebsiteOrderBooking(websiteId: number): Promise<void> {
+  await websiteFetch(`/orders/${websiteId}/booking`, { method: "DELETE" });
 }
 
-export async function updateWooOrderPathaoStatus(wooId: number, pathaoStatus: string): Promise<void> {
-  await wooFetch(`/orders/${wooId}`, {
+export async function updateWebsiteOrderPathaoStatus(websiteId: number, pathaoStatus: string): Promise<void> {
+  await websiteFetch(`/orders/${websiteId}`, {
     method: "PUT",
     body: JSON.stringify({
       meta_data: [
@@ -543,8 +537,8 @@ export async function updateWooOrderPathaoStatus(wooId: number, pathaoStatus: st
   });
 }
 
-export async function clearWooOrderPathaoMeta(wooId: number): Promise<void> {
-  await wooFetch(`/orders/${wooId}`, {
+export async function clearWebsiteOrderPathaoMeta(websiteId: number): Promise<void> {
+  await websiteFetch(`/orders/${websiteId}`, {
     method: "PUT",
     body: JSON.stringify({
       meta_data: [
@@ -559,22 +553,22 @@ export async function clearWooOrderPathaoMeta(wooId: number): Promise<void> {
   });
 }
 
-export async function trashWooOrder(wooId: number): Promise<void> {
-  await wooFetch(`/orders/${wooId}`, { method: "DELETE" });
+export async function trashWebsiteOrder(websiteId: number): Promise<void> {
+  await websiteFetch(`/orders/${websiteId}`, { method: "DELETE" });
 }
 
-export async function updateWooOrderStatus(wooId: number, status: string): Promise<void> {
-  await wooPutOrder(wooId, { status }, `updateWooOrderStatus(${status})`);
+export async function updateWebsiteOrderStatus(websiteId: number, status: string): Promise<void> {
+  await websitePutOrder(websiteId, { status }, `updateWebsiteOrderStatus(${status})`);
 }
 
-export type WooLineItem = { product_id: number; name: string; quantity: number; total: number };
+export type WebsiteLineItem = { product_id: number; name: string; quantity: number; total: number };
 
 /**
- * Line items for the given WooCommerce order ids, fetched 100 at a time.
+ * Line items for the given website order ids, fetched 100 at a time.
  * Orders that no longer exist are simply absent from the result.
  */
-export async function getWooOrderLineItems(ids: number[]): Promise<Map<number, WooLineItem[]>> {
-  const out = new Map<number, WooLineItem[]>();
+export async function getWebsiteOrderLineItems(ids: number[]): Promise<Map<number, WebsiteLineItem[]>> {
+  const out = new Map<number, WebsiteLineItem[]>();
   const unique = [...new Set(ids.filter(n => Number.isInteger(n) && n > 0))];
   for (let i = 0; i < unique.length; i += 100) {
     const chunk = unique.slice(i, i + 100);
@@ -584,7 +578,7 @@ export async function getWooOrderLineItems(ids: number[]): Promise<Map<number, W
       status: 'any',
       _fields: 'id,number,line_items',
     });
-    const rows = await wooFetch<Array<{ id: number; number?: string; line_items?: Array<{ product_id: number; name: string; quantity: number; total: string }> }>>(`/orders?${params}`);
+    const rows = await websiteFetch<Array<{ id: number; number?: string; line_items?: Array<{ product_id: number; name: string; quantity: number; total: string }> }>>(`/orders?${params}`);
     for (const r of rows) {
       const items = (r.line_items || []).map(li => ({
         product_id: li.product_id, name: li.name, quantity: Number(li.quantity) || 0, total: Number(li.total) || 0,
@@ -596,7 +590,7 @@ export async function getWooOrderLineItems(ids: number[]): Promise<Map<number, W
   return out;
 }
 
-export type WooStockProduct = {
+export type WebsiteStockProduct = {
   id: number;
   name: string;
   sku: string;
@@ -609,20 +603,20 @@ export type WooStockProduct = {
 };
 
 /** Stock on hand for every published product (variable products summed over their variations). */
-export async function getWooStockLevels(): Promise<WooStockProduct[]> {
+export async function getWebsiteStockLevels(): Promise<WebsiteStockProduct[]> {
   type P = { id: number; name: string; sku: string; price: string; regular_price: string; type: string; stock_quantity: number | null; variations: number[]; images?: { src: string }[] };
   type V = { id: number; sku: string; regular_price: string; stock_quantity: number | null; attributes: { name: string; option: string }[] };
   const products: P[] = [];
   for (let page = 1; page <= 10; page++) {
-    const rows = await wooFetch<P[]>(`/products?per_page=100&page=${page}&status=publish&_fields=id,name,sku,price,regular_price,type,stock_quantity,variations,images`);
+    const rows = await websiteFetch<P[]>(`/products?per_page=100&page=${page}&status=publish&_fields=id,name,sku,price,regular_price,type,stock_quantity,variations,images`);
     products.push(...rows);
     if (rows.length < 100) break;
   }
   return Promise.all(products.map(async (p) => {
-    let variants: WooStockProduct["variants"] = [];
+    let variants: WebsiteStockProduct["variants"] = [];
     let regular = Number.parseFloat(p.regular_price) || 0;
     if (p.type === "variable" && p.variations.length) {
-      const vs = await wooFetch<V[]>(`/products/${p.id}/variations?per_page=100&_fields=id,sku,regular_price,stock_quantity,attributes`);
+      const vs = await websiteFetch<V[]>(`/products/${p.id}/variations?per_page=100&_fields=id,sku,regular_price,stock_quantity,attributes`);
       // The parent of a variable product has no regular price of its own
       regular = Math.max(regular, ...vs.map((v) => Number.parseFloat(v.regular_price) || 0));
       variants = vs.map((v) => ({
@@ -639,9 +633,9 @@ export async function getWooStockLevels(): Promise<WooStockProduct[]> {
 }
 
 /** Set the stock count of a product, or of one of its variations. Returns the saved quantity. */
-export async function setWooStock(productId: number, variationId: number | null, quantity: number): Promise<number> {
+export async function setWebsiteStock(productId: number, variationId: number | null, quantity: number): Promise<number> {
   const path = variationId ? `/products/${productId}/variations/${variationId}` : `/products/${productId}`;
-  const saved = await wooFetch<{ stock_quantity: number | null }>(path, {
+  const saved = await websiteFetch<{ stock_quantity: number | null }>(path, {
     method: "PUT",
     body: JSON.stringify({ manage_stock: true, stock_quantity: quantity }),
   });
@@ -649,7 +643,7 @@ export async function setWooStock(productId: number, variationId: number | null,
 }
 
 /** Units sold per product (and variation) on orders placed since `after` (YYYY-MM-DD), cancelled/refunded excluded. */
-export async function getWooUnitsSold(after: string): Promise<{ productId: number; variationId: number; quantity: number; total: number; date: string }[]> {
+export async function getWebsiteUnitsSold(after: string): Promise<{ productId: number; variationId: number; quantity: number; total: number; date: string }[]> {
   type O = { id: number; date_created: string; line_items: { product_id: number; variation_id: number; quantity: number; total: string }[] };
   const out: { productId: number; variationId: number; quantity: number; total: number; date: string }[] = [];
   for (let page = 1; page <= 50; page++) {
@@ -658,7 +652,7 @@ export async function getWooUnitsSold(after: string): Promise<{ productId: numbe
       status: "processing,on-hold,completed,packed,dispatched,pending",
       _fields: "id,date_created,line_items",
     });
-    const rows = await wooFetch<O[]>(`/orders?${params}`);
+    const rows = await websiteFetch<O[]>(`/orders?${params}`);
     for (const o of rows) {
       for (const li of o.line_items || []) {
         out.push({ productId: li.product_id, variationId: li.variation_id || 0, quantity: Number(li.quantity) || 0, total: Number(li.total) || 0, date: o.date_created.slice(0, 10) });
@@ -676,7 +670,7 @@ export type ProductSales = { orders: number; units: number; revenue: number };
  * through the shop's checkout, cancelled / failed / refunded left out. Used to
  * work out each product page's conversion rate.
  */
-export async function getWooProductSales(after: string): Promise<{ byProduct: Map<number, ProductSales>; orders: number }> {
+export async function getWebsiteProductSales(after: string): Promise<{ byProduct: Map<number, ProductSales>; orders: number }> {
   type O = { id: number; created_via: string; line_items: { product_id: number; quantity: number; total: string }[] };
   const out = new Map<number, ProductSales & { ids: Set<number> }>();
   let orders = 0;
@@ -686,7 +680,7 @@ export async function getWooProductSales(after: string): Promise<{ byProduct: Ma
       status: "processing,on-hold,completed,packed,dispatched,pending",
       _fields: "id,created_via,line_items",
     });
-    const rows = await wooFetch<O[]>(`/orders?${params}`);
+    const rows = await websiteFetch<O[]>(`/orders?${params}`);
     for (const o of rows) {
       if (o.created_via && !["checkout", "store-api"].includes(o.created_via)) continue;
       orders++;
@@ -703,14 +697,14 @@ export async function getWooProductSales(after: string): Promise<{ byProduct: Ma
   return { byProduct: new Map([...out].map(([id, s]) => [id, { orders: s.orders, units: s.units, revenue: s.revenue }])), orders };
 }
 
-/** Current stock count of a product or one of its variations, straight from WooCommerce. */
-export async function getWooStock(productId: number, variationId: number | null): Promise<number> {
+/** Current stock count of a product or one of its variations, straight from the website. */
+export async function getWebsiteStock(productId: number, variationId: number | null): Promise<number> {
   const path = variationId ? `/products/${productId}/variations/${variationId}` : `/products/${productId}`;
-  const row = await wooFetch<{ stock_quantity: number | null }>(`${path}?_fields=stock_quantity`);
+  const row = await websiteFetch<{ stock_quantity: number | null }>(`${path}?_fields=stock_quantity`);
   return row.stock_quantity ?? 0;
 }
 
-async function adjustWooStock(
+async function adjustWebsiteStock(
   items: Array<{ productId?: number; variationId?: number; qty: number }>,
   direction: -1 | 1,
 ): Promise<Array<{ productId: number; variationId: number | null; from: number; to: number }>> {
@@ -726,37 +720,37 @@ async function adjustWooStock(
   const applied: Array<{ productId: number; variationId: number | null; from: number; to: number }> = [];
   try {
     for (const entry of totals.values()) {
-      const current = await getWooStock(entry.productId, entry.variationId);
+      const current = await getWebsiteStock(entry.productId, entry.variationId);
       const next = Math.max(0, current + direction * entry.qty);
-      await setWooStock(entry.productId, entry.variationId, next);
+      await setWebsiteStock(entry.productId, entry.variationId, next);
       applied.push({ productId: entry.productId, variationId: entry.variationId, from: current, to: next });
     }
     return applied;
   } catch (err) {
-    await Promise.allSettled(applied.map((a) => setWooStock(a.productId, a.variationId, a.from)));
+    await Promise.allSettled(applied.map((a) => setWebsiteStock(a.productId, a.variationId, a.from)));
     throw err;
   }
 }
 
 /**
- * Deduct `qty` from WooCommerce stock for each line item (clamped at 0).
- * Used when confirming an inbox order without creating a WooCommerce order.
- * Rolls back earlier lines if a later WooCommerce update fails.
+ * Deduct `qty` from the website stock for each line item (clamped at 0).
+ * Used when confirming an inbox order without creating a website order.
+ * Rolls back earlier lines if a later website update fails.
  */
-export function deductWooStock(
+export function deductWebsiteStock(
   items: Array<{ productId?: number; variationId?: number; qty: number }>,
 ) {
-  return adjustWooStock(items, -1);
+  return adjustWebsiteStock(items, -1);
 }
 
-/** Add `qty` back to WooCommerce stock when cancelling or trashing a confirmed inbox order. */
-export function restoreWooStock(
+/** Add `qty` back to the website stock when cancelling or trashing a confirmed inbox order. */
+export function restoreWebsiteStock(
   items: Array<{ productId?: number; variationId?: number; qty: number }>,
 ) {
-  return adjustWooStock(items, 1);
+  return adjustWebsiteStock(items, 1);
 }
 
-export type WooSyncOrder = {
+export type WebsiteSyncOrder = {
   id: number;
   number: string;
   status: string;
@@ -768,14 +762,14 @@ export type WooSyncOrder = {
   bookedByUs: boolean;
 };
 
-/** Orders in the given WooCommerce statuses (optionally created after a date), with just what the Pathao sync needs. */
+/** Orders in the given website statuses (optionally created after a date), with just what the Pathao sync needs. */
 /** Order totals by order id, for the given ids (missing ids are left out). */
-export async function getWooOrderTotals(ids: number[]): Promise<Map<number, number>> {
+export async function getWebsiteOrderTotals(ids: number[]): Promise<Map<number, number>> {
   const totals = new Map<number, number>();
   const unique = [...new Set(ids.filter(n => Number.isInteger(n) && n > 0))];
   for (let i = 0; i < unique.length; i += 100) {
     const chunk = unique.slice(i, i + 100);
-    const rows = await wooFetch<{ id: number; number?: string; total: string }[]>(
+    const rows = await websiteFetch<{ id: number; number?: string; total: string }[]>(
       `/orders?include=${chunk.join(",")}&per_page=100&status=any&_fields=id,number,total`,
     );
     for (const r of rows) {
@@ -786,16 +780,16 @@ export async function getWooOrderTotals(ids: number[]): Promise<Map<number, numb
   return totals;
 }
 
-export async function getWooOrdersForSync(statuses: string[], after?: string): Promise<WooSyncOrder[]> {
+export async function getWebsiteOrdersForSync(statuses: string[], after?: string): Promise<WebsiteSyncOrder[]> {
   type Raw = { id: number; number: string; status: string; total: string; date_created: string; billing?: { phone?: string }; meta_data?: { key: string; value: unknown }[] };
-  const out: WooSyncOrder[] = [];
+  const out: WebsiteSyncOrder[] = [];
   for (let page = 1; page <= 100; page++) {
     const params = new URLSearchParams({
       status: statuses.join(","), per_page: "100", page: String(page), orderby: "id", order: "desc",
       _fields: "id,number,status,total,date_created,billing,meta_data",
     });
     if (after) params.set("after", `${after}T00:00:00`);
-    const rows = await wooFetch<Raw[]>(`/orders?${params}`);
+    const rows = await websiteFetch<Raw[]>(`/orders?${params}`);
     for (const r of rows) {
       const meta = (k: string) => {
         const v = r.meta_data?.find((m) => m.key === k)?.value;
@@ -814,14 +808,14 @@ export async function getWooOrdersForSync(statuses: string[], after?: string): P
   return out;
 }
 
-/** Update many orders in one go (WooCommerce batch API, 50 per request). Returns ids that failed. */
-export async function batchUpdateWooOrders(updates: { id: number; status?: string; meta_data?: { key: string; value: string }[] }[]): Promise<{ updated: number; failed: { id: number; error: string }[] }> {
+/** Update many orders in one go (the website's batch API, 50 per request). Returns ids that failed. */
+export async function batchUpdateWebsiteOrders(updates: { id: number; status?: string; meta_data?: { key: string; value: string }[] }[]): Promise<{ updated: number; failed: { id: number; error: string }[] }> {
   let updated = 0;
   const failed: { id: number; error: string }[] = [];
   for (let i = 0; i < updates.length; i += 50) {
     const chunk = updates.slice(i, i + 50);
     try {
-      const res = await wooFetch<{ update?: { id: number; error?: { message?: string } }[] }>("/orders/batch", {
+      const res = await websiteFetch<{ update?: { id: number; error?: { message?: string } }[] }>("/orders/batch", {
         method: "POST",
         body: JSON.stringify({ update: chunk }),
       });
@@ -859,7 +853,7 @@ export type CatalogProduct = {
   description: string;
   /** the size chart lives here on this store */
   shortDescription: string;
-  /** a sold-out product is hidden from the shop (WooCommerce "hide out of stock" is on) */
+  /** a sold-out product is hidden from the shop (the website hides out-of-stock products) */
   inStock: boolean;
   /** simple products carry their price and stock themselves; variable ones only on their variants */
   regularPrice: string;
@@ -869,7 +863,7 @@ export type CatalogProduct = {
 };
 
 /** Every published product in the order the shop shows them (menu order, then name), with each size's prices and stock. */
-export async function getWooCatalog(): Promise<CatalogProduct[]> {
+export async function getWebsiteCatalog(): Promise<CatalogProduct[]> {
   type P = {
     id: number; name: string; type: string; menu_order: number; permalink: string; regular_price: string; sale_price: string;
     stock_quantity: number | null; stock_status: string; images?: { src: string }[]; categories?: { id: number; name: string }[]; variations: number[];
@@ -878,13 +872,13 @@ export async function getWooCatalog(): Promise<CatalogProduct[]> {
   type V = { id: number; sku: string; regular_price: string; sale_price: string; stock_quantity: number | null; attributes: { option: string }[] };
   const products: P[] = [];
   for (let page = 1; page <= 10; page++) {
-    const rows = await wooFetch<P[]>(`/products?per_page=100&page=${page}&status=publish&_fields=id,name,type,menu_order,permalink,regular_price,sale_price,stock_quantity,stock_status,images,categories,variations,description,short_description`);
+    const rows = await websiteFetch<P[]>(`/products?per_page=100&page=${page}&status=publish&_fields=id,name,type,menu_order,permalink,regular_price,sale_price,stock_quantity,stock_status,images,categories,variations,description,short_description`);
     products.push(...rows);
     if (rows.length < 100) break;
   }
   const out = await Promise.all(products.map(async (p): Promise<CatalogProduct> => {
     const vs = p.type === "variable" && p.variations.length
-      ? await wooFetch<V[]>(`/products/${p.id}/variations?per_page=100&_fields=id,sku,regular_price,sale_price,stock_quantity,attributes`)
+      ? await websiteFetch<V[]>(`/products/${p.id}/variations?per_page=100&_fields=id,sku,regular_price,sale_price,stock_quantity,attributes`)
       : [];
     return {
       id: p.id,
@@ -915,10 +909,10 @@ export async function getWooCatalog(): Promise<CatalogProduct[]> {
 }
 
 /** Set the menu order (shop position) of many products at once. */
-export async function setWooMenuOrder(updates: { id: number; menuOrder: number }[]): Promise<number> {
+export async function setWebsiteMenuOrder(updates: { id: number; menuOrder: number }[]): Promise<number> {
   let saved = 0;
   for (let i = 0; i < updates.length; i += 100) {
-    const res = await wooFetch<{ update?: { id: number; error?: { message: string } }[] }>("/products/batch", {
+    const res = await websiteFetch<{ update?: { id: number; error?: { message: string } }[] }>("/products/batch", {
       method: "POST",
       body: JSON.stringify({ update: updates.slice(i, i + 100).map((u) => ({ id: u.id, menu_order: u.menuOrder })) }),
     });
@@ -932,29 +926,29 @@ export async function setWooMenuOrder(updates: { id: number; menuOrder: number }
 export type CatalogChange = { variationId: number | null; regularPrice?: string; salePrice?: string; stock?: number };
 
 /** Live stock of a product, or of each of its variations (by variation id). */
-export async function getWooStockById(productId: number): Promise<Map<number | null, number>> {
+export async function getWebsiteStockById(productId: number): Promise<Map<number | null, number>> {
   const map = new Map<number | null, number>();
-  const p = await wooFetch<{ type: string; stock_quantity: number | null }>(`/products/${productId}?_fields=type,stock_quantity`);
+  const p = await websiteFetch<{ type: string; stock_quantity: number | null }>(`/products/${productId}?_fields=type,stock_quantity`);
   map.set(null, p.stock_quantity ?? 0);
   if (p.type === "variable") {
-    const vs = await wooFetch<{ id: number; stock_quantity: number | null }[]>(`/products/${productId}/variations?per_page=100&_fields=id,stock_quantity`);
+    const vs = await websiteFetch<{ id: number; stock_quantity: number | null }[]>(`/products/${productId}/variations?per_page=100&_fields=id,stock_quantity`);
     for (const v of vs) map.set(v.id, v.stock_quantity ?? 0);
   }
   return map;
 }
 
 /** Save price and stock changes for a product (variationId null) and/or its sizes. Only the fields given are touched. */
-export async function saveWooCatalogChanges(productId: number, changes: CatalogChange[]): Promise<void> {
+export async function saveWebsiteCatalogChanges(productId: number, changes: CatalogChange[]): Promise<void> {
   const body = (c: CatalogChange) => ({
     ...(c.regularPrice !== undefined ? { regular_price: c.regularPrice } : {}),
     ...(c.salePrice !== undefined ? { sale_price: c.salePrice } : {}),
     ...(c.stock !== undefined ? { manage_stock: true, stock_quantity: c.stock } : {}),
   });
   const own = changes.find((c) => c.variationId == null);
-  if (own) await wooFetch(`/products/${productId}`, { method: "PUT", body: JSON.stringify(body(own)) });
+  if (own) await websiteFetch(`/products/${productId}`, { method: "PUT", body: JSON.stringify(body(own)) });
   const sizes = changes.filter((c) => c.variationId != null);
   if (sizes.length) {
-    const res = await wooFetch<{ update?: { id: number; error?: { message: string } }[] }>(`/products/${productId}/variations/batch`, {
+    const res = await websiteFetch<{ update?: { id: number; error?: { message: string } }[] }>(`/products/${productId}/variations/batch`, {
       method: "POST",
       body: JSON.stringify({ update: sizes.map((c) => ({ id: c.variationId, ...body(c) })) }),
     });
@@ -976,15 +970,15 @@ export type NewProductInput = {
   simple?: { regularPrice: string; salePrice: string; stock: number };
 };
 
-export const wooCategories = () => wooFetch<{ id: number; name: string; count: number }[]>("/products/categories?per_page=100&_fields=id,name,count");
+export const websiteCategories = () => websiteFetch<{ id: number; name: string; count: number }[]>("/products/categories?per_page=100&_fields=id,name,count");
 
 /**
  * Create a product the way this store sets them up: a variable product with a
  * local "size" option, stock tracked per size, SKUs `<slug>` and `<slug>-<size>`.
- * WordPress copies each image URL into its Media Library. If the sizes can't be
+ * The website copies each image URL. If the sizes can't be
  * created the product is moved to draft so a half-made product never shows.
  */
-export async function createWooProduct(input: NewProductInput): Promise<{ id: number; link: string; warning?: string }> {
+export async function createWebsiteProduct(input: NewProductInput): Promise<{ id: number; link: string; warning?: string }> {
   const slug = input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const base = {
     name: input.name,
@@ -1005,16 +999,16 @@ export async function createWooProduct(input: NewProductInput): Promise<{ id: nu
   type Created = { id: number; permalink: string; sku: string };
   let product: Created;
   try {
-    product = await wooFetch<Created>("/products", { method: "POST", body: JSON.stringify({ ...body, sku: slug }) });
+    product = await websiteFetch<Created>("/products", { method: "POST", body: JSON.stringify({ ...body, sku: slug }) });
   } catch (e) {
     // Another product (maybe an old draft) already uses that SKU: create without one
     if (!/sku/i.test(e instanceof Error ? e.message : "")) throw e;
-    product = await wooFetch<Created>("/products", { method: "POST", body: JSON.stringify(body) });
+    product = await websiteFetch<Created>("/products", { method: "POST", body: JSON.stringify(body) });
   }
   if (!input.sizes.length) return { id: product.id, link: product.permalink };
 
   const sku = product.sku || "";
-  const res = await wooFetch<{ create?: { id: number; error?: { message: string } }[] }>(`/products/${product.id}/variations/batch`, {
+  const res = await websiteFetch<{ create?: { id: number; error?: { message: string } }[] }>(`/products/${product.id}/variations/batch`, {
     method: "POST",
     body: JSON.stringify({
       create: input.sizes.map((s) => ({
@@ -1030,7 +1024,7 @@ export async function createWooProduct(input: NewProductInput): Promise<{ id: nu
   }).catch((e) => ({ create: [{ id: 0, error: { message: e instanceof Error ? e.message : String(e) } }] }));
   const failed = (res.create || []).filter((r) => r.error);
   if (failed.length) {
-    await wooFetch(`/products/${product.id}`, { method: "PUT", body: JSON.stringify({ status: "draft" }) }).catch(() => {});
+    await websiteFetch(`/products/${product.id}`, { method: "PUT", body: JSON.stringify({ status: "draft" }) }).catch(() => {});
     return { id: product.id, link: product.permalink, warning: `${failed.length} size(s) couldn’t be created (${failed[0].error!.message}), so it was saved as a draft. Fix it in the website admin.` };
   }
   return { id: product.id, link: product.permalink };
@@ -1041,16 +1035,16 @@ export async function createWooProduct(input: NewProductInput): Promise<{ id: nu
 const PRICING_FIELDS = "id,status,total,total_tax,line_items,shipping_lines,fee_lines,meta_data";
 
 /** An order with the fields needed to show and change its prices. */
-export async function getWooOrderForPricing(wooId: number): Promise<WooPricingOrder> {
-  return wooFetch<WooPricingOrder>(`/orders/${wooId}?_fields=${PRICING_FIELDS}`);
+export async function getWebsiteOrderForPricing(websiteId: number): Promise<WebsitePricingOrder> {
+  return websiteFetch<WebsitePricingOrder>(`/orders/${websiteId}?_fields=${PRICING_FIELDS}`);
 }
 
-/** Apply a price change; WooCommerce recalculates the total. Returns the order as saved. */
-export async function putWooOrderPrices(wooId: number, payload: Record<string, unknown>): Promise<WooPricingOrder> {
-  return wooFetch<WooPricingOrder>(`/orders/${wooId}?_fields=${PRICING_FIELDS}`, { method: "PUT", body: JSON.stringify(payload) });
+/** Apply a price change; the website recalculates the total. Returns the order as saved. */
+export async function putWebsiteOrderPrices(websiteId: number, payload: Record<string, unknown>): Promise<WebsitePricingOrder> {
+  return websiteFetch<WebsitePricingOrder>(`/orders/${websiteId}?_fields=${PRICING_FIELDS}`, { method: "PUT", body: JSON.stringify(payload) });
 }
 
 /** A private note in the order's history (never emailed to the customer). */
-export async function addWooOrderNote(wooId: number, note: string): Promise<void> {
-  await wooFetch(`/orders/${wooId}/notes`, { method: "POST", body: JSON.stringify({ note, customer_note: false }) });
+export async function addWebsiteOrderNote(websiteId: number, note: string): Promise<void> {
+  await websiteFetch(`/orders/${websiteId}/notes`, { method: "POST", body: JSON.stringify({ note, customer_note: false }) });
 }

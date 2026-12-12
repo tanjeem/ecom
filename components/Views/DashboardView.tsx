@@ -489,7 +489,7 @@ function DashboardBody({ onOpenOrders }: { onOpenOrders?: () => void }) {
 
   const refresh = (
     <button type="button" className="secondary-action" onClick={() => { reload(true); stock.reload(); }} disabled={loading}
-      title="Reload from WooCommerce, Pathao and Meta"
+      title="Reload from the website, Pathao and Meta"
       style={{ height: 34, minHeight: 34, padding: '0 12px', fontSize: '0.8rem', borderRadius: 8, gap: 6 }}>
       <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
       {loading ? 'Loading…' : 'Refresh'}
@@ -594,7 +594,7 @@ function DashboardBody({ onOpenOrders }: { onOpenOrders?: () => void }) {
 
           <p style={{ margin: 0, fontSize: '0.7rem', color: '#94a3b8', lineHeight: 1.5 }}>
             <Wallet size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
-            Sales count WooCommerce orders placed in the period, excluding cancelled, failed and refunded. Delivered and
+            Sales count website orders placed in the period, excluding cancelled, failed and refunded. Delivered and
             return rate come from Pathao parcels booked in the period. Contribution is delivered value minus Meta spend and
             Pathao fees, before product costs. Finance shows revenue as cash collected, so the two can differ.
           </p>

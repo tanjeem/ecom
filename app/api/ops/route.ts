@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { dashboardCache } from '@/lib/cache';
-import { getAllWooOrders, getWooOrdersInRange } from '@/lib/integrations/woocommerce';
+import { getAllWebsiteOrders, getWebsiteOrdersInRange } from '@/lib/integrations/website';
 import { getPathaoPortalOrders } from '@/lib/integrations/pathao';
 import { getStockSnapshot } from '@/lib/finance/stock';
 import { addDays, todayISO } from '@/lib/finance/periods';
@@ -11,9 +11,9 @@ export const dynamic = 'force-dynamic';
 const DELIVERED = new Set(['Delivered', 'Partial Delivery']);
 const RETURNED = new Set(['Return', 'Returned to Merchant', 'Returned To Merchant', 'Return In Transit', 'Paid Return', 'Delivery Failed']);
 const DEAD = new Set(['Pickup Cancel', 'Pickup Cancelled', 'Cancelled', 'Payment Invoice', 'Exchange']); // Exchange = swap completed
-const CANCELLED_WOO = new Set(['cancelled', 'failed', 'refunded', 'trash', 'checkout-draft']);
+const CANCELLED_WEBSITE = new Set(['cancelled', 'failed', 'refunded', 'trash', 'checkout-draft']);
 
-// Store time is Dhaka (UTC+6); Woo dates carry no zone
+// Store time is Dhaka (UTC+6); Website dates carry no zone
 const ageHours = (local: string) => (Date.now() - Date.parse(`${local.slice(0, 19)}+06:00`)) / 3_600_000;
 const zoneOf = (fee: number) => (fee <= 0 ? 'Unknown' : fee <= 80 ? 'Inside Dhaka' : fee <= 110 ? 'Dhaka suburbs' : 'Outside Dhaka');
 const pct = (arr: number[], p: number) => (arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : null);
@@ -45,11 +45,11 @@ export async function GET(req: NextRequest) {
 
   const today = todayISO();
   const [backlogRes, volumeRes, pathaoRes, stockRes, costsRes, accountsRes, budgetsRes] = await Promise.allSettled([
-    getAllWooOrders(new URLSearchParams({
+    getAllWebsiteOrders(new URLSearchParams({
       status: 'processing,pending,on-hold,packed', after: `${addDays(today, -60)}T00:00:00`,
       _fields: 'id,number,status,total,date_created,billing,shipping,line_items,meta_data',
     })),
-    getWooOrdersInRange(addDays(today, -83), addDays(today, 1)),
+    getWebsiteOrdersInRange(addDays(today, -83), addDays(today, 1)),
     getPathaoPortalOrders(),
     getStockSnapshot(refresh),
     supabase.from('fin_product_costs').select('product_id', { count: 'exact', head: true }),
@@ -63,7 +63,7 @@ export async function GET(req: NextRequest) {
   // ── 1. waiting to ship ──
   const backlog = backlogRes.status === 'fulfilled' ? backlogRes.value.filter(o => !o.pathaoConsignment) : [];
   const waiting = backlog.map(o => ({
-    id: o.id, wooId: o.wooId, customer: o.customer, status: o.status, total: o.total, items: o.items,
+    id: o.id, websiteId: o.websiteId, customer: o.customer, status: o.status, total: o.total, items: o.items,
     created: o.dateCreated || '', ageHours: o.dateCreated ? ageHours(o.dateCreated) : 0,
   })).sort((a, b) => b.ageHours - a.ageHours);
   const fulfilment = {
@@ -123,7 +123,7 @@ export async function GET(req: NextRequest) {
   };
 
   // ── 3. volume vs capacity ──
-  const placed = volumeRes.status === 'fulfilled' ? volumeRes.value.filter(o => !CANCELLED_WOO.has(o.status)) : [];
+  const placed = volumeRes.status === 'fulfilled' ? volumeRes.value.filter(o => !CANCELLED_WEBSITE.has(o.status)) : [];
   const perDay = new Map<string, number>();
   for (const o of placed) { const d = (o.date_created || '').slice(0, 10); perDay.set(d, (perDay.get(d) || 0) + 1); }
   const days: { date: string; orders: number }[] = [];

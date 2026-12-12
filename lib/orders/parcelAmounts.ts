@@ -22,7 +22,7 @@ export async function rememberParcelAmounts(parcels: PathaoPortalOrder[]): Promi
   }
 }
 
-/** Save amounts worked out another way (e.g. the WooCommerce order total). */
+/** Save amounts worked out another way (e.g. the website order total). */
 export async function saveParcelAmounts(rows: { consignment_id: string; amount: number; merchant_order_id: string | null; source: string }[]) {
   if (!rows.length) return;
   const { error } = await supabase.from(TABLE).upsert(rows, { onConflict: 'consignment_id', ignoreDuplicates: true });

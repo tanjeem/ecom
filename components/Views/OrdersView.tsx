@@ -105,7 +105,7 @@ function OrderDetailPanel({
   readonly selectedStoreId: number | null;
   readonly onStoreChange: (storeId: number) => void;
 }) {
-  const isTrash = order.wooStatus === 'trash';
+  const isTrash = order.websiteStatus === 'trash';
   const sc = isTrash ? { bg: '#fee2e2', color: '#991b1b', accent: '#dc2626' } : (STATUS_STYLE[order.status] ?? STATUS_STYLE.paid);
   const displayStatus = isTrash ? 'Trash' : (STATUS_LABEL[order.status] ?? order.status);
   const currentParcel = order.pathaoStatus || 'Not Booked';
@@ -198,7 +198,7 @@ function OrderDetailPanel({
           </div>
 
           {/* Special note */}
-          {order.notes && order.notes !== 'Synced from WooCommerce.' && (
+          {order.notes && order.notes !== 'Synced from the website.' && (
             <div style={{ marginBottom: 16, padding: '10px 12px', background: '#fffbeb', borderRadius: 6, border: '1px solid #fde68a' }}>
               <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>Special Note</div>
               <div style={{ fontSize: '0.85rem', color: '#78350f', lineHeight: 1.5 }}>{order.notes}</div>
@@ -323,7 +323,7 @@ function OrderDetailPanel({
             rel="noopener noreferrer"
             style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#f3f4f6', color: '#374151', borderRadius: 8, padding: '11px', fontSize: '0.85rem', fontWeight: 600, textDecoration: 'none' }}
           >
-            Edit in WooCommerce ↗
+            Edit on website ↗
           </a>
         </div>
       </aside>
@@ -461,7 +461,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
       if (filterRef.current !== 'all') params.set('status', filterRef.current);
       const res = await fetch(`/api/orders?${params}`);
       const data = await res.json() as { orders?: CommerceOrder[]; total?: number; page?: number; totalPages?: number; counts?: StatusCounts | null };
-      if (!res.ok) throw new Error('WooCommerce did not respond — try Sync again.');
+      if (!res.ok) throw new Error('The website did not respond — try Sync again.');
       setOrders(data.orders ?? []);
       fresh = data.orders ?? [];
       setTotal(data.total ?? 0);
@@ -485,7 +485,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
     fetch('/api/orders/sync-pathao').then(r => r.json()).then(j => { if (j.report) setSyncReport(j.report); }).catch(() => {});
   }, []);
 
-  /** Pull every open order's parcel status from Pathao, write it to WooCommerce, then reload. */
+  /** Pull every open order's parcel status from Pathao, write it to the website, then reload. */
   const syncWithPathao = useCallback(async () => {
     setPathaoSyncing(true);
     try {
@@ -533,7 +533,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
     setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, status: newStatus } : o));
     setDetailOrder((cur) => cur && cur.id === order.id ? { ...cur, status: newStatus } : cur);
     try {
-      const res = await fetch(`/api/orders/${order.wooId}`, {
+      const res = await fetch(`/api/orders/${order.websiteId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
@@ -552,7 +552,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
     setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, pathaoStatus: newPathaoStatus } : o));
     setDetailOrder((cur) => cur && cur.id === order.id ? { ...cur, pathaoStatus: newPathaoStatus } : cur);
     try {
-      const res = await fetch(`/api/orders/${order.wooId}`, {
+      const res = await fetch(`/api/orders/${order.websiteId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pathaoStatus: newPathaoStatus }),
@@ -569,7 +569,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
     setOrders((prev) => prev.map((o) => o.id === order.id ? { ...o, pathaoStatus: 'Not Booked', pathaoConsignment: '' } : o));
     setDetailOrder((cur) => cur && cur.id === order.id ? { ...cur, pathaoStatus: 'Not Booked', pathaoConsignment: '' } : cur);
     try {
-      const res = await fetch(`/api/orders/${order.wooId}`, {
+      const res = await fetch(`/api/orders/${order.websiteId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clearPathao: true }),
@@ -584,7 +584,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
     setBookingState('loading');
     setBookingMsg(`Moving ${order.id} to Trash…`);
     try {
-      const res = await fetch(`/api/orders/${order.wooId}`, { method: 'DELETE' });
+      const res = await fetch(`/api/orders/${order.websiteId}`, { method: 'DELETE' });
       const json = await res.json().catch(() => ({})) as { error?: string };
       if (!res.ok) throw new Error(json.error || 'Failed to move to Trash');
       setSelectedOrders((prev) => prev.filter((x) => x !== order.id));
@@ -601,7 +601,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
     setBookingState('loading');
     setBookingMsg(`Restoring ${order.id}…`);
     try {
-      const res = await fetch(`/api/orders/${order.wooId}`, {
+      const res = await fetch(`/api/orders/${order.websiteId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'paid' }),
@@ -624,7 +624,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
     setBookingState('loading');
     setBookingMsg(`Moving ${targets.length} order(s) to Trash…`);
     const results = await Promise.allSettled(
-      targets.map((o) => fetch(`/api/orders/${o.wooId}`, { method: 'DELETE' }).then((r) => { if (!r.ok) throw new Error(`Failed on ${o.id}`); })),
+      targets.map((o) => fetch(`/api/orders/${o.websiteId}`, { method: 'DELETE' }).then((r) => { if (!r.ok) throw new Error(`Failed on ${o.id}`); })),
     );
     const failed = results.filter((r) => r.status === 'rejected').length;
     setSelectedOrders([]);
@@ -639,7 +639,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
     setBookingState('loading');
     setBookingMsg(`Restoring ${targets.length} order(s)…`);
     const results = await Promise.allSettled(
-      targets.map((o) => fetch(`/api/orders/${o.wooId}`, {
+      targets.map((o) => fetch(`/api/orders/${o.websiteId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'paid' }),
@@ -791,7 +791,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
           </button>
 
           <button type="button" className="secondary-action" style={CTRL} onClick={() => fetchOrders(page)} disabled={isSyncing || pathaoSyncing}
-            title="Reload orders from WooCommerce (picks up edited addresses, phone numbers and statuses)">
+            title="Reload orders from the website (picks up edited addresses, phone numbers and statuses)">
             <RefreshCw size={13} style={{ animation: isSyncing && !pathaoSyncing ? 'spin 1s linear infinite' : 'none' }} />
             {isSyncing && !pathaoSyncing ? 'Refreshing…' : 'Refresh orders'}
           </button>
@@ -990,7 +990,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ newOrderSignal = 0, sear
       {priceOrder && (
         <PriceEditor
           orderId={priceOrder.id}
-          wooId={priceOrder.wooId}
+          websiteId={priceOrder.websiteId}
           onClose={() => setPriceOrder(null)}
           onSaved={async (msg, total) => {
             setPriceOrder(null);

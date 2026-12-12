@@ -18,7 +18,7 @@ export const shiftIsoDay = (iso: string, delta: number) =>
  * Find the Pathao portal parcel corresponding to an unbooked confirmed inbox order.
  * Handles direct IBX-* bookings as well as manual or exchange parcels created directly
  * in the Pathao Merchant Portal (where merchant_order_id may be blank or carry an older
- * WooCommerce order ID converted to an exchange).
+ * Website order ID converted to an exchange).
  */
 export function findPortalMatchForDraft(
   draft: Pick<DraftRow, 'order_number' | 'order_date' | 'phone' | 'order_type' | 'items' | 'delivery_charge' | 'custom_total'>,
@@ -54,7 +54,7 @@ export function findPortalMatchForDraft(
     const mid = String(p.merchant_order_id || '').trim();
     // Never steal a parcel stamped with a different inbox order's IBX-* id
     if (/^IBX-/i.test(mid) && mid.toUpperCase() !== (draft.order_number || '').toUpperCase()) return false;
-    // Normal orders shouldn't claim numeric WooCommerce parcels; converted exchanges may keep the original Woo ID
+    // Normal orders shouldn't claim numeric website parcels; converted exchanges may keep the original Website ID
     if (draft.order_type !== 'exchange' && /^\d+$/.test(mid)) return false;
     const day = Number.isNaN(Date.parse(p.order_created_at.replace(' ', 'T')))
       ? p.order_created_at.slice(0, 10)

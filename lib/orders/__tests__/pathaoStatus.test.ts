@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canMoveTo, pathaoLabel, pathaoStage, wooStatusForStage } from '../pathaoStatus';
+import { canMoveTo, pathaoLabel, pathaoStage, websiteStatusForStage } from '../pathaoStatus';
 
 test('list statuses and webhook slugs map to the same stage', () => {
   assert.equal(pathaoStage('Paid Return'), 'returned');
@@ -19,12 +19,12 @@ test('labels are readable whichever form arrived', () => {
   assert.equal(pathaoLabel('Paid Return'), 'Paid Return');
 });
 
-test('courier stages imply WooCommerce statuses; pickup cancellations are left alone', () => {
-  assert.equal(wooStatusForStage('in_transit'), 'dispatched');
-  assert.equal(wooStatusForStage('delivered'), 'completed');
-  assert.equal(wooStatusForStage('returned'), 'cancelled');
-  assert.equal(wooStatusForStage('pickup_cancelled'), null);
-  assert.equal(wooStatusForStage('pre_pickup'), null);
+test('courier stages imply website statuses; pickup cancellations are left alone', () => {
+  assert.equal(websiteStatusForStage('in_transit'), 'dispatched');
+  assert.equal(websiteStatusForStage('delivered'), 'completed');
+  assert.equal(websiteStatusForStage('returned'), 'cancelled');
+  assert.equal(websiteStatusForStage('pickup_cancelled'), null);
+  assert.equal(websiteStatusForStage('pre_pickup'), null);
 });
 
 test('orders only move forward and finished orders are never touched', () => {

@@ -2,7 +2,7 @@
 // Feeds Finance → Products (stock value) and Scale Ops (stock cover).
 
 import { dashboardCache } from '@/lib/cache';
-import { getWooStockLevels, getWooUnitsSold } from '@/lib/integrations/woocommerce';
+import { getWebsiteStockLevels, getWebsiteUnitsSold } from '@/lib/integrations/website';
 import { addDays, todayISO } from './periods';
 import { getBatchAverageUnitCost, getFinanceSettings, getProductCosts } from './products';
 
@@ -23,7 +23,7 @@ export interface StockProduct {
   regularValue: number;
   sold30: number;
   sold90: number;
-  /** Order value of the last 90 days (WooCommerce line totals) */
+  /** Order value of the last 90 days (Website line totals) */
   revenue90: number;
   /** Share of available units that sold in 30 days: sold ÷ (sold + on hand) */
   sellThrough30: number;
@@ -60,8 +60,8 @@ export async function getStockSnapshot(force = false): Promise<StockSnapshot> {
   const today = todayISO();
   const d30 = addDays(today, -29);
   const [levels, sold, costs, settings, batchAvg] = await Promise.all([
-    getWooStockLevels(),
-    getWooUnitsSold(addDays(today, -89)),
+    getWebsiteStockLevels(),
+    getWebsiteUnitsSold(addDays(today, -89)),
     getProductCosts(),
     getFinanceSettings(),
     getBatchAverageUnitCost(),
@@ -133,7 +133,7 @@ export async function getStockSnapshot(force = false): Promise<StockSnapshot> {
       deadValue: dead.reduce((s, p) => s + p.costValue, 0),
     },
   };
-  // Short: stock also changes in WooCommerce itself (orders, edits in wp-admin)
+  // Short: stock also changes on the website itself (orders, edits in the website admin)
   dashboardCache.set(key, snap, 2 * 60 * 1000);
   return snap;
 }

@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rankIds, shopConversion, smoothedConversion, type ProductStat } from '../catalogRanking';
-import { viewsFromTopPosts } from '../integrations/jetpackStats';
 
 const st = (views: number, orders: number): ProductStat => ({ views, orders, units: orders, revenue: 0 });
 
@@ -20,8 +19,3 @@ test('views and orders sorts; ties keep the current order; sold out goes last', 
   assert.deepEqual(rankIds([5, 6, 1], new Map([[1, st(10, 0)]]), 'orders', () => true), [1, 5, 6]);
 });
 
-test('Jetpack top-posts: summary or per-day lists, product pages only', () => {
-  assert.deepEqual([...viewsFromTopPosts({ summary: { postviews: [{ id: 6298, views: 12, type: 'product' }, { id: 0, views: 99 }, { id: 60, views: 500, type: 'page' }] } })], [[6298, 12]]);
-  const byDay = viewsFromTopPosts({ days: { '2026-11-15': { postviews: [{ id: 1, views: 2 }] }, '2026-11-16': { postviews: [{ id: 1, views: 3 }, { id: 2, views: 1 }] } } });
-  assert.deepEqual([...byDay], [[1, 5], [2, 1]]);
-});

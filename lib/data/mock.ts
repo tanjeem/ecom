@@ -31,8 +31,8 @@ export const pipelineStages = [
 export const initialOrders: CommerceOrder[] = [
   {
     id: "#10521",
-    wooId: 10521,
-    source: "WooCommerce",
+    websiteId: 10521,
+    source: "Website",
     customer: "Maya Rahman",
     phone: "01711222333",
     address: "Banani, Dhaka",
@@ -50,8 +50,8 @@ export const initialOrders: CommerceOrder[] = [
   },
   {
     id: "#10520",
-    wooId: 10520,
-    source: "WooCommerce",
+    websiteId: 10520,
+    source: "Website",
     customer: "Jordan Lee",
     phone: "01811444555",
     address: "GEC Circle, Chattogram",
@@ -69,8 +69,8 @@ export const initialOrders: CommerceOrder[] = [
   },
   {
     id: "#10519",
-    wooId: 10519,
-    source: "Inbox -> Woo",
+    websiteId: 10519,
+    source: "Inbox -> Website",
     customer: "Sadia Noor",
     phone: "01911666777",
     address: "Zindabazar, Sylhet",
@@ -88,8 +88,8 @@ export const initialOrders: CommerceOrder[] = [
   },
   {
     id: "#10518",
-    wooId: 10518,
-    source: "WooCommerce",
+    websiteId: 10518,
+    source: "Website",
     customer: "Ari Khan",
     phone: "01611999888",
     address: "Dhanmondi, Dhaka",
@@ -107,8 +107,8 @@ export const initialOrders: CommerceOrder[] = [
   },
   {
     id: "#10517",
-    wooId: 10517,
-    source: "WooCommerce",
+    websiteId: 10517,
+    source: "Website",
     customer: "Nadia Ahmed",
     phone: "+6588801122",
     address: "Orchard Road, Singapore",
@@ -126,8 +126,8 @@ export const initialOrders: CommerceOrder[] = [
   },
   {
     id: "#10516",
-    wooId: 10516,
-    source: "WooCommerce",
+    websiteId: 10516,
+    source: "Website",
     customer: "Hasan Chowdhury",
     phone: "01711888777",
     address: "Chashara, Narayanganj",
@@ -177,7 +177,7 @@ export const inventory: InventoryItem[] = [
 ];
 
 export const ledger = [
-  ["May 27", "Cash", "WooCommerce settlement", "$18,420", ""],
+  ["May 27", "Cash", "Website settlement", "$18,420", ""],
   ["May 27", "Revenue", "Daily sales recognized", "", "$18,420"],
   ["May 27", "COGS", "Inventory relieved", "$7,240", ""],
   ["May 27", "Inventory", "Cost of goods sold", "", "$7,240"],
@@ -186,7 +186,7 @@ export const ledger = [
 ];
 
 export const reconciliation = [
-  ["WooCommerce Payments", "$41,220", "good"],
+  ["Website payments", "$41,220", "good"],
   ["COD Courier Settlements", "$17,840", "watch"],
   ["Refund Liability", "$4,160", "critical"],
   ["Payment Gateway Fees", "$1,240", "good"],

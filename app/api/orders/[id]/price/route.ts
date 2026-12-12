@@ -1,18 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { dashboardCache } from '@/lib/cache';
-import { addWooOrderNote, getWooOrderForPricing, putWooOrderPrices } from '@/lib/integrations/woocommerce';
+import { addWebsiteOrderNote, getWebsiteOrderForPricing, putWebsiteOrderPrices } from '@/lib/integrations/website';
 import { getPathaoBookedAmount } from '@/lib/integrations/pathao';
-import { expectedTotal, priceNote, pricePayload, priceProblems, pricingView, type PriceChange, type WooPricingOrder } from '@/lib/orders/priceEdit';
+import { expectedTotal, priceNote, pricePayload, priceProblems, pricingView, type PriceChange, type WebsitePricingOrder } from '@/lib/orders/priceEdit';
 
 export const dynamic = 'force-dynamic';
 
 const idOf = async (params: Promise<{ id: string }>) => Number((await params).id.replace(/^#/, ''));
-const metaOf = (o: WooPricingOrder, key: string) => String(o.meta_data.find(m => m.key === key)?.value ?? '');
+const metaOf = (o: WebsitePricingOrder, key: string) => String(o.meta_data.find(m => m.key === key)?.value ?? '');
 // Once Pathao has the parcel's fate, its collect amount no longer matters
 const SETTLED = /delivered|return|cancel|paid/i;
 
 /** What Pathao will collect for this order's parcel, if it's booked and still open. */
-async function pathaoInfo(o: WooPricingOrder) {
+async function pathaoInfo(o: WebsitePricingOrder) {
   const consignment = metaOf(o, 'ptc_consignment_id') || metaOf(o, 'pathao_consignment_id');
   if (!consignment) return null;
   const status = metaOf(o, 'ptc_status') || metaOf(o, 'pathao_status');
@@ -20,12 +20,12 @@ async function pathaoInfo(o: WooPricingOrder) {
   return { consignment, status, amount };
 }
 
-/** The order's prices, fresh from WooCommerce, for the price editor. */
+/** The order's prices, fresh from the website, for the price editor. */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const id = await idOf(params);
   if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: 'Invalid order ID' }, { status: 400 });
   try {
-    const o = await getWooOrderForPricing(id);
+    const o = await getWebsiteOrderForPricing(id);
     return NextResponse.json({ ...pricingView(o), status: o.status, pathao: await pathaoInfo(o) });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : 'Could not load the order' }, { status: 502 });
@@ -34,7 +34,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
 /**
  * Change items (price, quantity, remove, add), delivery charge and discount. Refuses if the order's total
- * changed since the editor opened (`totalWas`), and checks WooCommerce arrives at
+ * changed since the editor opened (`totalWas`), and checks the website arrives at
  * the expected total. Leaves a private note with what changed and who changed it.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   };
 
   try {
-    const o = await getWooOrderForPricing(id);
+    const o = await getWebsiteOrderForPricing(id);
     const view = pricingView(o);
     if (view.blocked) return NextResponse.json({ error: view.blocked }, { status: 409 });
     if (body.totalWas != null && Number(body.totalWas) !== view.total) {
@@ -72,12 +72,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const payload = pricePayload(o, change);
     if (!payload) return NextResponse.json({ unchanged: true, total: view.total });
     const want = expectedTotal(o, change);
-    const saved = await putWooOrderPrices(id, payload);
+    const saved = await putWebsiteOrderPrices(id, payload);
     const got = Number(saved.total);
     dashboardCache.clear();
 
     let noted = true;
-    try { await addWooOrderNote(id, priceNote(o, change, req.headers.get('x-auth-user'))); } catch { noted = false; }
+    try { await addWebsiteOrderNote(id, priceNote(o, change, req.headers.get('x-auth-user'))); } catch { noted = false; }
 
     if (Math.abs(got - want) > 0.01) {
       return NextResponse.json({ error: `The website saved a total of ৳${got.toLocaleString('en-IN')} instead of ৳${want.toLocaleString('en-IN')}. Check the order in the website admin.` }, { status: 502 });

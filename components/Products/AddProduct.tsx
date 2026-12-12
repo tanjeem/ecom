@@ -17,7 +17,7 @@ const COMMON_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL'];
 const SALE_STEPS = [0, 10, 20, 25, 30, 40, 50];
 const SIZE_LINE = /^\s*(XXS|XS|S|M|L|XL|XXL|2XL|3XL|4XL)\s*[:\-–]/i;
 
-/** Shrink big camera photos before upload; WordPress scales anything past 2560px anyway. */
+/** Shrink big camera photos before upload; no need to upload anything past 2560px. */
 async function shrink(file: File): Promise<Blob> {
   if (file.size < 1_500_000 && /image\/(jpeg|png|webp)/.test(file.type)) return file;
   const bmp = await createImageBitmap(file);
@@ -29,7 +29,7 @@ async function shrink(file: File): Promise<Blob> {
   return new Promise((ok, fail) => canvas.toBlob(b => (b ? ok(b) : fail(new Error('Could not read this photo'))), 'image/jpeg', 0.88));
 }
 
-/** WooCommerce HTML → text the user can edit, and back. */
+/** Website HTML → text the user can edit, and back. */
 function htmlToText(html: string) {
   const withBreaks = html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h\d)>/gi, '\n\n');
   const text = new DOMParser().parseFromString(withBreaks, 'text/html').body.textContent || '';
@@ -191,7 +191,7 @@ export const AddProduct = ({ categories, templates, onClose, onCreated }: {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 18px', borderBottom: '1px solid #eef2f6' }}>
           <div style={{ flex: 1 }}>
             <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a' }}>Add a product</div>
-            <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>Goes straight to WooCommerce with sizes, prices and stock.</div>
+            <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>Goes straight to the website with sizes, prices and stock.</div>
           </div>
           <button type="button" onClick={close} aria-label="Close" disabled={busy}
             style={{ border: '1px solid #e2e7ee', background: '#fff', borderRadius: 7, width: 30, height: 30, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
@@ -368,7 +368,7 @@ export const AddProduct = ({ categories, templates, onClose, onCreated }: {
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', padding: '12px 18px', borderTop: '1px solid #eef2f6' }}>
           <span style={{ flex: 1, minWidth: 180, fontSize: '0.74rem', color: error ? '#dc2626' : problems.length ? '#b45309' : '#15803d', display: 'inline-flex', gap: 5, alignItems: 'center' }}>
-            {error ? <><AlertCircle size={13} /> {error}</> : problems.length ? problems[0] : busy ? 'Creating… WordPress is importing the photos' : 'Ready to create'}
+            {error ? <><AlertCircle size={13} /> {error}</> : problems.length ? problems[0] : busy ? 'Creating… the website is importing the photos' : 'Ready to create'}
           </span>
           <button type="button" onClick={close} disabled={busy}
             style={{ border: '1px solid #d9dee6', background: '#fff', borderRadius: 8, padding: '8px 14px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Cancel</button>

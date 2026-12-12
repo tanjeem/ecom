@@ -1,4 +1,4 @@
-// One mapping from Pathao parcel statuses to WooCommerce order statuses, shared
+// One mapping from Pathao parcel statuses to website order statuses, shared
 // by the webhook and the background sync so both move orders the same way.
 // Pathao sends statuses as words ("Paid Return") in its order list and as
 // slugs ("order.paid-return") in webhooks; both are accepted.
@@ -26,10 +26,10 @@ export const pathaoLabel = (status: string) =>
   slug(status).split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
 
 /**
- * WooCommerce status a parcel stage implies. Pickup cancellations are left for a
+ * Website status a parcel stage implies. Pickup cancellations are left for a
  * person to decide (the parcel is often rebooked), so they return null.
  */
-export function wooStatusForStage(stage: PathaoStage): 'dispatched' | 'completed' | 'cancelled' | null {
+export function websiteStatusForStage(stage: PathaoStage): 'dispatched' | 'completed' | 'cancelled' | null {
   if (stage === 'in_transit') return 'dispatched';
   if (stage === 'delivered') return 'completed';
   if (stage === 'returned') return 'cancelled';
