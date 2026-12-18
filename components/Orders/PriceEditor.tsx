@@ -59,23 +59,30 @@ export function PriceEditor({ orderId, websiteId, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const load = React.useCallback(async (isLive: () => boolean = () => true) => {
+    try {
+      const r = await fetch(`/api/orders/${websiteId}/price`, { cache: 'no-store' });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || `Could not load (${r.status})`);
+      if (!isLive()) return;
+      const d = j as Loaded;
+      setData(d);
+      setRows(d.items.map(i => ({
+        key: `item-${i.id}`, id: i.id, name: i.name, size: i.size, image: i.image,
+        wasQty: i.quantity, wasPrice: i.unitPrice, qty: i.quantity, price: String(i.unitPrice), removed: false,
+      })));
+      setDelivery(String(d.delivery));
+      setDiscount(d.discount ? String(d.discount) : '');
+      setTotalText(null);
+      setLoadError(null);
+    } catch (e) { if (isLive()) setLoadError(e instanceof Error ? e.message : 'Could not load the order'); }
+  }, [websiteId]);
+
   useEffect(() => {
     let live = true;
-    fetch(`/api/orders/${websiteId}/price`)
-      .then(async r => { const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || `Could not load (${r.status})`); return j as Loaded; })
-      .then(j => {
-        if (!live) return;
-        setData(j);
-        setRows(j.items.map(i => ({
-          key: `item-${i.id}`, id: i.id, name: i.name, size: i.size, image: i.image,
-          wasQty: i.quantity, wasPrice: i.unitPrice, qty: i.quantity, price: String(i.unitPrice), removed: false,
-        })));
-        setDelivery(String(j.delivery));
-        setDiscount(j.discount ? String(j.discount) : '');
-      })
-      .catch(e => { if (live) setLoadError(e.message); });
+    load(() => live);
     return () => { live = false; };
-  }, [websiteId]);
+  }, [load]);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
@@ -139,7 +146,11 @@ export function PriceEditor({ orderId, websiteId, onClose, onSaved }: {
         }),
       });
       const j = await res.json();
-      if (!res.ok || j.error) throw new Error(j.error || `Save failed (${res.status})`);
+      if (!res.ok || j.error) {
+        // The order moved on (items changed, or a save partly went through): show its current state
+        if (res.status === 409 || res.status === 502) await load();
+        throw new Error(res.status === 409 && j.stale ? 'This order was changed elsewhere. It has been reloaded; check it and make your changes again.' : (j.error || `Save failed (${res.status})`));
+      }
       const p: Pathao = j.pathao;
       const pathaoNote = p?.amount != null && Math.abs(p.amount - j.total) > 0.01
         ? ` Pathao is still set to collect ${tk(p.amount)} for parcel ${p.consignment}; change it in the Pathao merchant panel.`

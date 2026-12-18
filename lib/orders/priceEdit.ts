@@ -91,11 +91,14 @@ export function pricingView(o: WebsitePricingOrder): PricingView {
 }
 
 /** Problems with a requested change, in plain words; empty when it's fine. */
+export const STALE_ITEM = 'An item on this order has changed. Reload the order and try again.';
+
 export function priceProblems(o: WebsitePricingOrder, c: PriceChange): string[] {
   const out: string[] = [];
   const ids = new Set(o.line_items.map(li => li.id));
   for (const it of c.items) {
-    if (!ids.has(it.id)) out.push('An item on this order has changed. Reload the order and try again.');
+    // Removing a line that's already gone is fine (e.g. a retry after a save that went through)
+    if (!ids.has(it.id)) { if (it.quantity !== 0) out.push(STALE_ITEM); }
     else if (!Number.isFinite(it.unitPrice) || it.unitPrice < 0) out.push('Prices must be 0 or more.');
     else if (it.quantity != null && !isQty(it.quantity)) out.push('Quantities must be whole numbers.');
   }

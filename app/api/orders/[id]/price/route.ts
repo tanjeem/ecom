@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { dashboardCache } from '@/lib/cache';
 import { addWebsiteOrderNote, getWebsiteOrderForPricing, putWebsiteOrderPrices } from '@/lib/integrations/website';
 import { getPathaoBookedAmount } from '@/lib/integrations/pathao';
-import { expectedTotal, priceNote, pricePayload, priceProblems, pricingView, type PriceChange, type WebsitePricingOrder } from '@/lib/orders/priceEdit';
+import { expectedTotal, priceNote, pricePayload, priceProblems, pricingView, STALE_ITEM, type PriceChange, type WebsitePricingOrder } from '@/lib/orders/priceEdit';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: `This order's total changed to ৳${view.total.toLocaleString('en-IN')} since you opened it. Close and open it again.` }, { status: 409 });
     }
     const problems = priceProblems(o, change);
-    if (problems.length) return NextResponse.json({ error: problems[0] }, { status: 400 });
+    if (problems.length) return NextResponse.json({ error: problems[0], stale: problems[0] === STALE_ITEM }, { status: problems[0] === STALE_ITEM ? 409 : 400 });
 
     const payload = pricePayload(o, change);
     if (!payload) return NextResponse.json({ unchanged: true, total: view.total });
