@@ -1,6 +1,7 @@
 // Pure ranking maths for the Products page, safe for server and browser.
 
-export type ProductStat = { views: number; orders: number; units: number; revenue: number };
+/** `views` and the rest cover the chosen period; `totalViews` is every view since counting began. */
+export type ProductStat = { views: number; totalViews?: number; orders: number; units: number; revenue: number };
 export type SortMode = 'conversion' | 'views' | 'orders';
 
 /** How many views a product needs before its own conversion rate outweighs the shop average. */

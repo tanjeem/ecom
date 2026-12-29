@@ -1,19 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getWebsiteProductSales } from '@/lib/integrations/website';
+import { getWebsiteProductSales, getWebsiteProductViews } from '@/lib/integrations/website';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const DAYS = new Set([7, 14, 30, 90]);
-const TTL = 15 * 60_000;
+const TTL = 5 * 60_000;
 const cache = new Map<string, { at: number; body: any }>();
 
 const dhakaDate = (offsetDays = 0) => new Date(Date.now() + 6 * 3600_000 - offsetDays * 86_400_000).toISOString().slice(0, 10);
 
 /**
- * Per product over the last N days: website orders, for ranking the shop.
- * Page views came from Jetpack on the old WordPress site; the new website has
- * no views source yet, so `views` is always reported as not connected.
+ * Per product over the last N days: page views and website orders, for ranking the shop,
+ * plus all-time views. The website began counting views on `views.since`; until that covers
+ * the whole period (`views.covered`), orders ÷ views would be too high, so it isn't shown.
  */
 export async function GET(req: NextRequest) {
   const days = Number(req.nextUrl.searchParams.get('days')) || 30;
@@ -25,27 +25,34 @@ export async function GET(req: NextRequest) {
 
   const from = dhakaDate(days - 1);
   const to = dhakaDate();
-  let salesRes: Awaited<ReturnType<typeof getWebsiteProductSales>>;
-  try {
-    salesRes = await getWebsiteProductSales(from);
-  } catch (e) {
+  const [salesRes, viewsRes] = await Promise.allSettled([getWebsiteProductSales(from), getWebsiteProductViews(days)]);
+  if (salesRes.status === 'rejected') {
+    const e = salesRes.reason;
     return NextResponse.json({ error: `Could not load orders: ${e instanceof Error ? e.message : e}` }, { status: 502 });
   }
-  const sales = salesRes.byProduct;
+  const sales = salesRes.value.byProduct;
+  const views = viewsRes.status === 'fulfilled' ? viewsRes.value : null;
 
-  const products = [...sales.keys()].map(id => ({
+  const products = [...new Set([...sales.keys(), ...(views?.byProduct.keys() ?? [])])].map(id => ({
     id,
-    views: 0,
+    views: views?.byProduct.get(id)?.views ?? 0,
+    totalViews: views?.byProduct.get(id)?.total ?? 0,
     orders: sales.get(id)?.orders ?? 0,
     units: sales.get(id)?.units ?? 0,
     revenue: Math.round(sales.get(id)?.revenue ?? 0),
   }));
 
   const body = {
-    days, from, to, fetchedAt: new Date().toISOString(), orders: salesRes.orders,
-    views: { ok: false, connected: false, error: null },
+    days, from, to, fetchedAt: new Date().toISOString(), orders: salesRes.value.orders,
+    views: {
+      ok: !!views,
+      since: views?.since ?? null,
+      covered: !!views?.since && views.since < from,
+      error: viewsRes.status === 'rejected' ? String(viewsRes.reason?.message ?? viewsRes.reason) : null,
+    },
     products,
   };
-  cache.set(key, { at: Date.now(), body });
+  // A failed views lookup is retried on the next load.
+  if (views) cache.set(key, { at: Date.now(), body });
   return NextResponse.json(body);
 }

@@ -20,7 +20,7 @@ type Product = {
 type Data = { fetchedAt: string; products: Product[]; categories: { id: number; name: string; count: number }[] };
 type Perf = {
   days: number; from: string; to: string; fetchedAt: string; orders: number;
-  views: { ok: boolean; connected?: boolean; error?: string | null };
+  views: { ok: boolean; since: string | null; covered: boolean; error?: string | null };
   products: ({ id: number } & ProductStat)[];
 };
 const PERIODS = [7, 30, 90] as const;
@@ -94,6 +94,8 @@ export const ProductsView: React.FC = () => {
   const perf = perfApi.data?.days === days ? perfApi.data : null;
   const stats = useMemo(() => new Map((perf?.products || []).map(p => [p.id, p as ProductStat])), [perf]);
   const viewsOk = !!perf?.views.ok;
+  // Orders ÷ views only makes sense once views were counted for the whole period.
+  const convOk = viewsOk && !!perf?.views.covered;
 
   const byId = useMemo(() => new Map((data?.products || []).map(p => [p.id, p])), [data]);
   const dirty = order.length > 0 && order.join() !== saved.join();
@@ -194,7 +196,9 @@ export const ProductsView: React.FC = () => {
   const editing = editId != null ? byId.get(editId) : undefined;
   const changedCount = order.filter((id, i) => saved[i] !== id).length;
   const avgConv = shopConversion(stats);
-  const totalViews = (perf?.products || []).filter(p => byId.has(p.id)).reduce((t, p) => t + p.views, 0);
+  const shown = (perf?.products || []).filter(p => byId.has(p.id));
+  const periodViews = shown.reduce((t, p) => t + p.views, 0);
+  const totalViews = shown.reduce((t, p) => t + (p.totalViews || 0), 0);
 
   return (
     <section className="view" id="products-view" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -231,9 +235,10 @@ export const ProductsView: React.FC = () => {
                 : perfApi.error && !perf ? <span style={{ color: '#b91c1c' }}>{perfApi.error}</span>
                 : perf ? <>
                     {shortDay(perf.from)} – {shortDay(perf.to)}:{' '}
-                    {viewsOk && <><b>{totalViews.toLocaleString()}</b> product page views, </>}
+                    {viewsOk && <><b>{periodViews.toLocaleString()}</b> product page views, </>}
                     <b>{perf.orders.toLocaleString()}</b> website orders
-                    {viewsOk && totalViews > 0 && <> (on average <b>{pct(avgConv)}</b> of a product’s views turn into orders)</>}.
+                    {convOk && periodViews > 0 && <> (on average <b>{pct(avgConv)}</b> of a product’s views turn into orders)</>}.
+                    {viewsOk && perf.views.since && <> <b>{totalViews.toLocaleString()}</b> views in total since counting began on {shortDay(perf.views.since)}.</>}
                     {' '}Sorting only rearranges this list. Adjust by dragging, then save.
                   </> : null}
             </div>
@@ -249,9 +254,9 @@ export const ProductsView: React.FC = () => {
               ))}
             </div>
             {SORTS.map(({ id, label, icon: Icon, needsViews, hint }) => {
-              const off = !perf || (needsViews && !viewsOk);
+              const off = !perf || (needsViews && !viewsOk) || (id === 'conversion' && !convOk);
               return (
-                <button key={id} type="button" onClick={() => sortBy(id)} disabled={off} title={off && needsViews && perf ? 'Needs product page views (see below)' : hint}
+                <button key={id} type="button" onClick={() => sortBy(id)} disabled={off} title={off && needsViews && perf ? (viewsOk ? `Works once views have been counted for the full ${days} days` : 'Needs product page views (see below)') : hint}
                   style={{ ...btn, opacity: off ? 0.45 : 1, cursor: off ? 'default' : 'pointer',
                     ...(sortedBy === id ? { background: '#eef2ff', borderColor: '#6366f1', color: '#3730a3' } : {}) }}>
                   <Icon size={13} /> {label}
@@ -262,7 +267,7 @@ export const ProductsView: React.FC = () => {
         </div>
         {perf && !viewsOk && (
           <div style={{ marginTop: 10, fontSize: '0.74rem', color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', lineHeight: 1.5 }}>
-            Product page views aren’t available from the new website yet, so sorting by views and conversion is off. Sorting by orders works.
+            Couldn’t load product page views from the website, so view counts and sorting by them are off for now. Sorting by orders works.
           </div>
         )}
       </Card>
@@ -325,7 +330,7 @@ export const ProductsView: React.FC = () => {
                       {!p.inStock && <span style={{ fontWeight: 800, color: '#b91c1c', background: '#fee2e2', borderRadius: 99, padding: '1px 7px' }}>Sold out · hidden on shop</span>}
                     </div>
                   </div>
-                  {perf && <div className="prod-stats"><StatLine s={stats.get(id)} viewsOk={viewsOk} avg={avgConv} /></div>}
+                  {perf && <div className="prod-stats"><StatLine s={stats.get(id)} viewsOk={viewsOk} convOk={convOk} days={days} avg={avgConv} /></div>}
                   <div className="prod-sizes"><SizeChips p={p} /></div>
                   <div className="prod-price">
                     <div style={{ fontWeight: 800, fontSize: '0.84rem', color: '#0f172a' }}>{price.now}</div>
@@ -361,7 +366,7 @@ export const ProductsView: React.FC = () => {
                     <div style={{ fontSize: '0.78rem', marginTop: 4 }}>
                       <b>{price.now}</b> {price.was && <s style={{ color: '#94a3b8', fontSize: '0.7rem' }}>{price.was}</s>}
                     </div>
-                    {perf && <div style={{ marginTop: 4 }}><StatLine s={stats.get(id)} viewsOk={viewsOk} avg={avgConv} compact /></div>}
+                    {perf && <div style={{ marginTop: 4 }}><StatLine s={stats.get(id)} viewsOk={viewsOk} convOk={convOk} days={days} avg={avgConv} compact /></div>}
                     <button type="button" onClick={() => setEditId(id)} style={{ ...btn, marginTop: 6, width: '100%', justifyContent: 'center', padding: '4px 8px' }}><Pencil size={12} /> Edit</button>
                   </div>
                 </div>
@@ -394,8 +399,8 @@ const Thumb = ({ src, size }: { src: string | null; size: number | string }) => 
   </div>
 );
 
-/** "1,240 views · 18 orders · 1.5%" for a product over the chosen period. */
-const StatLine = ({ s, viewsOk, avg, compact }: { s: ProductStat | undefined; viewsOk: boolean; avg: number; compact?: boolean }) => {
+/** "5,310 total views · 1,240 in 30 days · 18 orders · 1.5%": all-time views, then the chosen period. */
+const StatLine = ({ s, viewsOk, convOk, days, avg, compact }: { s: ProductStat | undefined; viewsOk: boolean; convOk: boolean; days: number; avg: number; compact?: boolean }) => {
   const views = s?.views || 0;
   const orders = s?.orders || 0;
   const conv = views ? orders / views : 0;
@@ -403,9 +408,10 @@ const StatLine = ({ s, viewsOk, avg, compact }: { s: ProductStat | undefined; vi
   const tone = !viewsOk || few || !avg ? '#334155' : conv >= avg * 1.25 ? '#15803d' : conv <= avg * 0.6 ? '#b91c1c' : '#334155';
   return (
     <div style={{ fontSize: compact ? '0.68rem' : '0.72rem', color: '#64748b', display: 'flex', gap: compact ? 6 : 8, flexWrap: 'wrap', fontVariantNumeric: 'tabular-nums' }}>
-      {viewsOk && <span title="Product page views"><b style={{ color: '#0f172a' }}>{views.toLocaleString()}</b> views</span>}
+      {viewsOk && <span title="Every product page view since counting began"><b style={{ color: '#0f172a' }}>{(s?.totalViews || 0).toLocaleString()}</b> total views</span>}
+      {viewsOk && <span title={`Product page views in the last ${days} days`}><b style={{ color: '#0f172a' }}>{views.toLocaleString()}</b> in {days} days</span>}
       <span title="Website orders that included this product"><b style={{ color: '#0f172a' }}>{orders}</b> order{orders === 1 ? '' : 's'}</span>
-      {viewsOk && views > 0 && (
+      {convOk && views > 0 && (
         <span title={few ? 'Too few views to judge yet' : 'Orders ÷ views'} style={{ fontWeight: 800, color: tone }}>
           {pct(conv)}{few ? ' · few views' : ''}
         </span>

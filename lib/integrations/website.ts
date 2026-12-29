@@ -697,6 +697,14 @@ export async function getWebsiteProductSales(after: string): Promise<{ byProduct
   return { byProduct: new Map([...out].map(([id, s]) => [id, { orders: s.orders, units: s.units, revenue: s.revenue }])), orders };
 }
 
+export type ProductViews = { since: string | null; byProduct: Map<number, { total: number; views: number }> };
+
+/** Product page views: all-time total and the last N days. `since` is the first day the website counted them. */
+export async function getWebsiteProductViews(days: number): Promise<ProductViews> {
+  const r = await websiteFetch<{ since: string | null; products: { id: number; total: number; views: number }[] }>(`/reports/product-views?days=${days}`);
+  return { since: r.since, byProduct: new Map(r.products.map((p) => [p.id, { total: p.total, views: p.views }])) };
+}
+
 /** Current stock count of a product or one of its variations, straight from the website. */
 export async function getWebsiteStock(productId: number, variationId: number | null): Promise<number> {
   const path = variationId ? `/products/${productId}/variations/${variationId}` : `/products/${productId}`;
